@@ -365,6 +365,57 @@ class RailwayJourneyTimeTest {
         )
     }
 
+    @Test
+    fun overnightJourneyIsOngoingFromDepartureUntilArrivalInRailwayTime() {
+        val record = sample(1, date, "23:45").copy(
+            details = PnrDetails(
+                departureTime = "23:45",
+                arrivalDate = "26-12-2026",
+                arrivalTime = "01:15"
+            )
+        )
+        val departure = Instant.parse("2026-12-25T18:15:00Z")
+        val arrival = Instant.parse("2026-12-25T19:45:00Z")
+        val tracker = RailwayJourneySchedule(listOf(record)).newTracker()
+
+        val beforeDeparture = tracker.update(departure.minusMillis(100))
+        assertEquals(listOf(record), beforeDeparture.sections.upcoming)
+        assertEquals(100L, beforeDeparture.delayMillis)
+
+        val atDeparture = tracker.update(departure).sections
+        assertEquals(JourneySections(emptyList(), emptyList(), listOf(record)), atDeparture)
+
+        val beforeArrival = tracker.update(arrival.minusMillis(100))
+        assertSame(atDeparture, beforeArrival.sections)
+        assertEquals(100L, beforeArrival.delayMillis)
+        assertEquals(listOf(record), tracker.update(arrival).sections.past)
+        assertTrue(tracker.update(arrival).sections.ongoing.isEmpty())
+        assertEquals(listOf(record), tracker.update(departure).sections.ongoing)
+    }
+
+    @Test
+    fun incompleteInvalidAndCancelledSchedulesKeepTheExistingPastCutoff() {
+        val valid = PnrDetails(
+            departureTime = "10:00",
+            arrivalDate = date.toString(),
+            arrivalTime = "14:00"
+        )
+        val base = sample(1, date, "10:00")
+        val records = listOf(
+            base.copy(details = valid.copy(arrivalDate = null)),
+            base.copy(pnrNumber = "0000000002", details = valid.copy(arrivalTime = "unknown")),
+            base.copy(pnrNumber = "0000000003", details = valid.copy(arrivalTime = "10:00")),
+            base.copy(pnrNumber = "0000000004", details = valid.copy(arrivalDate = "24-12-2026")),
+            base.copy(pnrNumber = "0000000005", details = valid, currentStatus = "CAN")
+        )
+        val sections = RailwayJourneySchedule(records)
+            .sectionsAt(Instant.parse("2026-12-25T06:00:00Z"))
+
+        assertEquals(records, sections.past)
+        assertTrue(sections.ongoing.isEmpty())
+        assertTrue(sections.upcoming.isEmpty())
+    }
+
     private fun sample(
         id: Int,
         date: LocalDate,

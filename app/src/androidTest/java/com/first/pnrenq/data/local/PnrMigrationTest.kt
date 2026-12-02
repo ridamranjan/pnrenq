@@ -8,6 +8,7 @@ import com.first.pnrenq.domain.model.PassengerStatus
 import com.first.pnrenq.domain.model.PnrDetails
 import java.time.LocalDate
 import java.util.UUID
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -17,7 +18,26 @@ import org.junit.runner.RunWith
 class PnrMigrationTest {
 
     @Test
-    fun migrationFromVersionOnePreservesSavedPnrAndPassengers() = runBlocking {
+    fun migrationFromVersionOnePreservesSavedPnrAndPassengers() =
+        runBlocking {
+            verifyMigration(
+                sourceVersion = 1
+            )
+        }
+
+    @Test
+    fun migrationFromVersionTwoPreservesSnapshotAndKeepsPnrActive() =
+        runBlocking {
+            verifyMigration(
+                sourceVersion = 2
+            )
+        }
+
+    private suspend fun verifyMigration(
+        sourceVersion: Int
+    ) {
+        require(sourceVersion in 1..2)
+
         val context = InstrumentationRegistry
             .getInstrumentation().targetContext
 
@@ -26,8 +46,19 @@ class PnrMigrationTest {
 
         val pnr = "1234567890"
 
+        val versionTwoSnapshot =
+            """
+            {
+                "details": {
+                    "ticketFare": 456.75
+                },
+                "passengers": []
+            }
+            """.trimIndent()
+
         try {
-            // Schema and identity hash taken from the exported version 1 JSON.
+            // Base schema and identity hash come from the
+            // existing version 1 and version 2 exports.
             context.openOrCreateDatabase(
                 name,
                 Context.MODE_PRIVATE,
@@ -56,6 +87,15 @@ class PnrMigrationTest {
                         )
                         """.trimIndent()
                     )
+
+                    if (sourceVersion == 2) {
+                        db.execSQL(
+                            """
+                            ALTER TABLE saved_pnrs
+                            ADD COLUMN detailsJson TEXT
+                            """.trimIndent()
+                        )
+                    }
 
                     db.execSQL(
                         """
@@ -90,10 +130,16 @@ class PnrMigrationTest {
                                 "(id INTEGER PRIMARY KEY,identity_hash TEXT)"
                     )
 
+                    val identityHash = if (sourceVersion == 1) {
+                        "5394dd803a368be72e3c6577a47fc89e"
+                    } else {
+                        "28829ccf5d46c3167a6bd667fb3caf40"
+                    }
+
                     db.execSQL(
                         "INSERT OR REPLACE INTO room_master_table " +
-                                "(id,identity_hash) VALUES" +
-                                "(42, '5394dd803a368be72e3c6577a47fc89e')"
+                                "(id,identity_hash) VALUES (42, ?)",
+                        arrayOf<Any>(identityHash)
                     )
 
                     db.execSQL(
@@ -127,6 +173,20 @@ class PnrMigrationTest {
                         arrayOf<Any>(pnr)
                     )
 
+                    if (sourceVersion == 2) {
+                        db.execSQL(
+                            """
+                            UPDATE saved_pnrs
+                            SET detailsJson = ?
+                            WHERE pnrNumber = ?
+                            """.trimIndent(),
+                            arrayOf<Any>(
+                                versionTwoSnapshot,
+                                pnr
+                            )
+                        )
+                    }
+
                     db.execSQL(
                         """
                         INSERT INTO passengers (
@@ -148,7 +208,7 @@ class PnrMigrationTest {
                         arrayOf<Any>(pnr)
                     )
 
-                    db.version = 1
+                    db.version = sourceVersion
 
                     db.setTransactionSuccessful()
                 } finally {
@@ -162,12 +222,16 @@ class PnrMigrationTest {
                 name
             )
                 .addMigrations(
-                    PnrDatabaseProvider.MIGRATION_1_2
+                    PnrDatabaseProvider.MIGRATION_1_2,
+                    PnrDatabaseProvider.MIGRATION_2_3
                 )
                 .build()
 
             try {
                 val dao = database.pnrDao()
+
+                val lifecycleDao =
+                    database.lifecycleDao()
 
                 val repository =
                     LocalPnrRepository(dao)
@@ -213,18 +277,49 @@ class PnrMigrationTest {
                     migrated.passengers
                 )
 
-                assertEquals(
-                    PnrDetails(),
-                    migrated.details
-                )
+                if (sourceVersion == 1) {
+                    assertEquals(
+                        PnrDetails(),
+                        migrated.details
+                    )
 
-                assertNull(
-                    dao.getByPnr(pnr)!!.pnr.detailsJson
-                )
+                    assertNull(
+                        dao.getByPnr(pnr)!!.pnr.detailsJson
+                    )
+                } else {
+                    assertEquals(
+                        PnrDetails(
+                            ticketFare = 456.75
+                        ),
+                        migrated.details
+                    )
+
+                    assertEquals(
+                        versionTwoSnapshot,
+                        dao.getByPnr(pnr)!!.pnr.detailsJson
+                    )
+                }
 
                 assertEquals(
-                    2,
+                    3,
                     database.openHelper.readableDatabase.version
+                )
+
+                // Existing records must remain active.
+                assertNull(
+                    lifecycleDao.getLifecycle(pnr)
+                )
+
+                assertTrue(
+                    lifecycleDao.observeArchived()
+                        .first()
+                        .isEmpty()
+                )
+
+                assertTrue(
+                    lifecycleDao.observeBin()
+                        .first()
+                        .isEmpty()
                 )
 
                 database.openHelper.readableDatabase
@@ -233,7 +328,7 @@ class PnrMigrationTest {
                         assertFalse(it.moveToFirst())
                     }
 
-                // Verify migrated data supports normal version 2 writes.
+                // Verify normal snapshot writes after migration.
                 val updated = migrated.copy(
                     details = PnrDetails(
                         ticketFare = 123.45
@@ -258,6 +353,53 @@ class PnrMigrationTest {
                     dao.getByPnr(pnr)!!.pnr.detailsJson
                 )
 
+                // Verify that the migrated reservation supports
+                // Archive, Bin and recovery without losing data.
+                assertTrue(
+                    lifecycleDao.archive(
+                        pnr = pnr,
+                        nowMillis = 2000L
+                    )
+                )
+
+                assertEquals(
+                    updated,
+                    repository.getByPnr(pnr)
+                )
+
+                assertTrue(
+                    lifecycleDao.moveToBin(
+                        pnr = pnr,
+                        nowMillis = 3000L,
+                        fromArchive = true
+                    )
+                )
+
+                assertTrue(
+                    lifecycleDao.recoverFromBin(pnr)
+                )
+
+                assertEquals(
+                    2000L,
+                    lifecycleDao.getLifecycle(pnr)
+                        ?.archivedAtMillis
+                )
+
+                assertTrue(
+                    lifecycleDao.recoverArchived(pnr)
+                )
+
+                assertNull(
+                    lifecycleDao.getLifecycle(pnr)
+                )
+
+                assertEquals(
+                    updated,
+                    repository.getByPnr(pnr)
+                )
+
+                // Retain the original migration test's
+                // deletion and passenger cascade assertions.
                 repository.delete(pnr)
 
                 assertNull(
@@ -269,6 +411,12 @@ class PnrMigrationTest {
                     .use {
                         assertTrue(it.moveToFirst())
                         assertEquals(0, it.getInt(0))
+                    }
+
+                database.openHelper.readableDatabase
+                    .query("PRAGMA foreign_key_check")
+                    .use {
+                        assertFalse(it.moveToFirst())
                     }
             } finally {
                 database.close()

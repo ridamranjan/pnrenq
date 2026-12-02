@@ -4,7 +4,6 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
-
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.runtime.Composable
@@ -12,26 +11,24 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-
 import androidx.navigation.NavType
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-
 import com.first.pnrenq.BuildConfig
 import com.first.pnrenq.ui.add.AddPnrScreen
 import com.first.pnrenq.ui.details.DetailsScreen
 import com.first.pnrenq.ui.home.HomeScreen
 import com.first.pnrenq.ui.legal.PoliciesScreen
 import com.first.pnrenq.ui.settings.SettingsScreen
-
+import com.first.pnrenq.ui.settings.StorageSettingsActions
 import com.first.pnrenq.ui.state.PnrNavigationEvent
 import com.first.pnrenq.ui.state.PnrViewModel
 import com.first.pnrenq.ui.state.homeFeedback
@@ -39,7 +36,8 @@ import com.first.pnrenq.ui.state.detailsFeedback
 import com.first.pnrenq.ui.state.busyPnrs
 import com.first.pnrenq.ui.state.recordState
 import com.first.pnrenq.ui.state.databaseReadFailed
-
+import com.first.pnrenq.ui.state.activeStorageFeedback
+import com.first.pnrenq.ui.state.storageFeedbackKey
 import com.first.pnrenq.ui.theme.AppScreenBackground
 import com.first.pnrenq.ui.theme.PnrScreenType
 import com.first.pnrenq.ui.theme.AppThemeMode
@@ -47,14 +45,9 @@ import com.first.pnrenq.ui.theme.AppThemePalette
 import com.first.pnrenq.ui.theme.AppThemeStyle
 import com.first.pnrenq.ui.theme.AppTimeFormat
 import com.first.pnrenq.ui.theme.ThemeSettings
-
 import java.util.UUID
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
-
-/* =========================================================
-   APPLICATION NAVIGATION
-========================================================= */
 
 @Composable
 fun AppNavigation(
@@ -68,13 +61,16 @@ fun AppNavigation(
 ) {
     val navController = rememberNavController()
     val context = LocalContext.current
+
     val pnrViewModel: PnrViewModel = viewModel()
 
     val lifecycleOwner = LocalLifecycleOwner.current
-    val state by pnrViewModel.state.collectAsStateWithLifecycle()
+
+    val state by pnrViewModel.state
+        .collectAsStateWithLifecycle()
 
     /* =====================================================
-       EXTERNAL LINK HANDLING
+       EXTERNAL LINKS
     ===================================================== */
 
     fun openExternalLink(url: String) {
@@ -87,18 +83,21 @@ fun AppNavigation(
             }
 
             context.startActivity(intent)
+
         } catch (_: ActivityNotFoundException) {
             Toast.makeText(
                 context,
                 "No browser available to open this link.",
                 Toast.LENGTH_SHORT
             ).show()
+
         } catch (_: SecurityException) {
             Toast.makeText(
                 context,
                 "Unable to open this external link.",
                 Toast.LENGTH_SHORT
             ).show()
+
         } catch (_: IllegalArgumentException) {
             Toast.makeText(
                 context,
@@ -107,15 +106,6 @@ fun AppNavigation(
             ).show()
         }
     }
-
-    /* =====================================================
-       PROJECT LINKS
-
-       Repository URL comes from BuildConfig,
-       generated from ignored local.properties.
-
-       No repository URL is hardcoded here.
-    ===================================================== */
 
     fun openProjectLink(path: String = "") {
         val repo = BuildConfig.GITHUB_REPO_URL
@@ -153,22 +143,30 @@ fun AppNavigation(
     }
 
     /* =====================================================
-       VIEWMODEL NAVIGATION EVENTS
+       SCOPED NAVIGATION EVENTS
     ===================================================== */
 
-    LaunchedEffect(navController, pnrViewModel, lifecycleOwner) {
-        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            // Do not acknowledge events until NavHost has an active entry.
+    LaunchedEffect(
+        navController,
+        pnrViewModel,
+        lifecycleOwner
+    ) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(
+            Lifecycle.State.RESUMED
+        ) {
             if (navController.currentBackStackEntry == null) {
                 navController.currentBackStackEntryFlow.first()
             }
 
             pnrViewModel.navigationEvents.collect { event ->
+
                 val entry = navController.currentBackStackEntry
+
                 val route = entry?.destination?.route
 
                 val requestId = if (route == Routes.ADD) {
-                    entry?.savedStateHandle?.get<String>(ADD_REQUEST_KEY)
+                    entry?.savedStateHandle
+                        ?.get<String>(ADD_REQUEST_KEY)
                 } else {
                     null
                 }
@@ -178,14 +176,19 @@ fun AppNavigation(
                         event = event,
                         route = route,
                         activeEntryId = entry?.id,
-                        activePnr = entry?.arguments?.getString(Routes.DETAILS_ARG),
+                        activePnr = entry?.arguments
+                            ?.getString(Routes.DETAILS_ARG),
                         activeAddRequestId = requestId
                     )
                 ) {
                     when (event) {
                         is PnrNavigationEvent.OpenDetails -> {
-                            navController.navigate(Routes.details(event.pnr)) {
-                                popUpTo(Routes.ADD) { inclusive = true }
+                            navController.navigate(
+                                Routes.details(event.pnr)
+                            ) {
+                                popUpTo(Routes.ADD) {
+                                    inclusive = true
+                                }
                             }
                         }
 
@@ -194,23 +197,116 @@ fun AppNavigation(
                         }
                     }
                 }
-
-                // Stale events are deliberately acknowledged without navigation.
             }
         }
     }
 
     /* =====================================================
-       NAVIGATION HOST
+       SHARED STORAGE CONTROLLER
+    ===================================================== */
 
-       All regular and predictive-back screen
-       transitions remain disabled.
+    val storageController =
+        checkNotNull(pnrViewModel.storage)
+
+    val storage by storageController.state
+        .collectAsStateWithLifecycle()
+
+    fun isCurrent(
+        entry: NavBackStackEntry
+    ): Boolean =
+        navController.currentBackStackEntry?.id == entry.id &&
+                entry.lifecycle.currentState.isAtLeast(
+                    Lifecycle.State.RESUMED
+                )
+
+    /**
+     * Storage mutations must originate from the current destination
+     * and reference a readable, active, idle reservation.
+     */
+    fun activeActionAllowed(
+        entry: NavBackStackEntry,
+        pnr: String
+    ): Boolean {
+        val current = pnrViewModel.state.value
+
+        return isCurrent(entry) &&
+                !current.isLoading &&
+                !current.databaseReadFailed() &&
+                current.pnrs.any { it.pnrNumber == pnr } &&
+                !current.isBusy(pnr) &&
+                pnr !in storageController.state.value.busyPnrs
+    }
+
+    /**
+     * Keep feedback acknowledgement scoped to its original owner.
+     */
+    fun acknowledge(
+        pnr: String,
+        id: Long
+    ) {
+        val key = storageFeedbackKey(pnr, id)
+
+        if (key != null) {
+            storageController.acknowledge(
+                key,
+                -id
+            )
+        } else {
+            pnrViewModel.clearOperationMessage(
+                pnr,
+                id
+            )
+        }
+    }
+
+    /**
+     * Read current collected state from destination content.
+     *
+     * Do not capture a precomputed set in the remembered
+     * navigation graph.
+     */
+    fun combinedBusy(): Set<String> {
+        val blockedPnrs =
+            if (
+                state.isLoading ||
+                state.databaseReadFailed()
+            ) {
+                state.pnrs.mapTo(mutableSetOf()) {
+                    it.pnrNumber
+                }
+            } else {
+                emptySet()
+            }
+
+        return state.busyPnrs() +
+                storage.busyPnrs +
+                blockedPnrs
+    }
+
+    /* =====================================================
+       FOREGROUND BIN CLEANUP
+    ===================================================== */
+
+    LaunchedEffect(
+        storageController,
+        lifecycleOwner
+    ) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(
+            Lifecycle.State.STARTED
+        ) {
+            storageController.runForegroundCleanup()
+        }
+    }
+
+    /* =====================================================
+       NAVIGATION HOST
     ===================================================== */
 
     NavHost(
         navController = navController,
         startDestination = Routes.HOME,
         modifier = modifier,
+
         enterTransition = { EnterTransition.None },
         exitTransition = { ExitTransition.None },
         popEnterTransition = { EnterTransition.None },
@@ -224,12 +320,20 @@ fun AppNavigation(
         ================================================= */
 
         composable(Routes.HOME) { entry ->
-            AppScreenBackground(screen = PnrScreenType.HOME) {
+
+            AppScreenBackground(
+                screen = PnrScreenType.HOME
+            ) {
                 val openAddPnr: () -> Unit = {
-                    if (navController.currentBackStackEntry?.id == entry.id) {
+                    if (
+                        navController.currentBackStackEntry?.id ==
+                        entry.id
+                    ) {
                         pnrViewModel.clearAddError()
 
-                        navController.navigate(Routes.ADD) {
+                        navController.navigate(
+                            Routes.ADD
+                        ) {
                             launchSingleTop = true
                         }
                     }
@@ -240,35 +344,60 @@ fun AppNavigation(
                     isLoading = state.isLoading,
                     loadError = state.loadError,
                     unreadablePnrs = state.unreadablePnrs,
-                    deletingPnrs = state.deletingPnrs,
-                    busyPnrs = state.busyPnrs(),
-                    feedback = state.homeFeedback(),
-                    onFeedbackShown = pnrViewModel::clearOperationMessage,
-                    onRetry = { pnrViewModel.loadSavedPnrs() },
+
+                    deletingPnrs =
+                        state.deletingPnrs + storage.busyPnrs,
+
+                    busyPnrs = combinedBusy(),
+
+                    feedback =
+                        state.homeFeedback()
+                            ?: storage.activeStorageFeedback(),
+
+                    onFeedbackShown = ::acknowledge,
+
+                    onRetry = {
+                        pnrViewModel.loadSavedPnrs()
+                    },
+
                     onAddClick = openAddPnr,
+
                     onPnrClick = { pnr ->
                         if (
-                            navController.currentBackStackEntry?.id == entry.id &&
-                            pnr !in pnrViewModel.state.value.deletingPnrs
+                            isCurrent(entry) &&
+                            pnr !in pnrViewModel.state.value.deletingPnrs &&
+                            pnr !in storageController.state.value.busyPnrs
                         ) {
-                            navController.navigate(Routes.details(pnr)) {
+                            navController.navigate(
+                                Routes.details(pnr)
+                            ) {
                                 launchSingleTop = true
                             }
                         }
                     },
+
                     onDeletePnr = { pnr ->
-                        if (
-                            navController.currentBackStackEntry?.id == entry.id &&
-                            !pnrViewModel.state.value.isBusy(pnr)
-                        ) {
-                            pnrViewModel.deletePnr(
+                        if (activeActionAllowed(entry, pnr)) {
+                            storageController.moveToBin(
                                 pnr,
-                                originEntryId = entry.id
+                                entry.id
                             )
                         }
                     },
+
+                    onArchivePnr = { pnr ->
+                        if (activeActionAllowed(entry, pnr)) {
+                            storageController.archive(
+                                pnr,
+                                entry.id
+                            )
+                        }
+                    },
+
                     onSettingsClick = {
-                        navController.navigate(Routes.SETTINGS) {
+                        navController.navigate(
+                            Routes.SETTINGS
+                        ) {
                             launchSingleTop = true
                         }
                     }
@@ -281,39 +410,59 @@ fun AppNavigation(
         ================================================= */
 
         composable(Routes.ADD) { entry ->
-            AppScreenBackground(screen = PnrScreenType.ADD_PNR) {
+
+            AppScreenBackground(
+                screen = PnrScreenType.ADD_PNR
+            ) {
                 AddPnrScreen(
                     isChecking = state.isChecking,
                     errorMessage = state.addError,
+
                     onBack = {
                         if (
-                            navController.currentBackStackEntry?.id == entry.id &&
+                            navController.currentBackStackEntry?.id ==
+                            entry.id &&
                             !pnrViewModel.state.value.isChecking
                         ) {
                             navController.popBackStack()
                         }
                     },
+
                     onCheck = { pnr ->
                         val current = pnrViewModel.state.value
 
                         if (
-                            navController.currentBackStackEntry?.id == entry.id &&
+                            navController.currentBackStackEntry?.id ==
+                            entry.id &&
                             !current.isChecking &&
-                            !current.isBusy(pnr)
+                            !current.isBusy(pnr) &&
+                            pnr !in storageController.state.value.busyPnrs
                         ) {
-                            val requestId = UUID.randomUUID().toString()
+                            val requestId =
+                                UUID.randomUUID().toString()
 
-                            entry.savedStateHandle[ADD_REQUEST_KEY] = requestId
+                            entry.savedStateHandle[
+                                ADD_REQUEST_KEY
+                            ] = requestId
 
-                            pnrViewModel.checkPnr(pnr, requestId)
+                            pnrViewModel.checkPnr(
+                                pnr,
+                                requestId
+                            )
                         }
                     },
+
                     onInputChanged = {
                         if (
-                            navController.currentBackStackEntry?.id == entry.id &&
+                            navController.currentBackStackEntry?.id ==
+                            entry.id &&
                             !pnrViewModel.state.value.isChecking
                         ) {
-                            entry.savedStateHandle.remove<String>(ADD_REQUEST_KEY)
+                            entry.savedStateHandle
+                                .remove<String>(
+                                    ADD_REQUEST_KEY
+                                )
+
                             pnrViewModel.clearAddError()
                         }
                     }
@@ -322,7 +471,7 @@ fun AppNavigation(
         }
 
         /* =================================================
-           PNR DETAILS
+           DETAILS
         ================================================= */
 
         composable(
@@ -333,7 +482,10 @@ fun AppNavigation(
                 }
             )
         ) { entry ->
-            AppScreenBackground(screen = PnrScreenType.DETAILS) {
+
+            AppScreenBackground(
+                screen = PnrScreenType.DETAILS
+            ) {
                 val pnrNumber = entry.arguments
                     ?.getString(Routes.DETAILS_ARG)
                     .orEmpty()
@@ -345,37 +497,70 @@ fun AppNavigation(
                 DetailsScreen(
                     pnr = currentPnr,
                     isLoading = state.isLoading,
-                    recordState = state.recordState(pnrNumber),
+
+                    recordState =
+                        state.recordState(pnrNumber),
+
                     loadError = state.loadError.takeIf {
                         state.databaseReadFailed()
                     },
+
                     isRefreshing =
                         pnrNumber in state.refreshingPnrs ||
-                                pnrNumber in state.deletingPnrs,
-                    isBusy = state.isBusy(pnrNumber),
-                    feedback = state.detailsFeedback(pnrNumber),
-                    onFeedbackShown = pnrViewModel::clearOperationMessage,
-                    onRetry = { pnrViewModel.loadSavedPnrs() },
+                                pnrNumber in state.deletingPnrs ||
+                                pnrNumber in storage.busyPnrs,
+
+                    isBusy =
+                        pnrNumber in combinedBusy(),
+
+                    feedback =
+                        state.detailsFeedback(pnrNumber)
+                            ?: storage.activeStorageFeedback(pnrNumber),
+
+                    onFeedbackShown = ::acknowledge,
+
+                    onRetry = {
+                        pnrViewModel.loadSavedPnrs()
+                    },
+
                     onRefresh = {
                         if (
-                            navController.currentBackStackEntry?.id == entry.id &&
-                            !pnrViewModel.state.value.isBusy(pnrNumber)
+                            navController.currentBackStackEntry?.id ==
+                            entry.id &&
+                            !pnrViewModel.state.value.isBusy(pnrNumber) &&
+                            pnrNumber !in storageController.state.value.busyPnrs
                         ) {
-                            pnrViewModel.refreshPnr(pnrNumber)
-                        }
-                    },
-                    onDelete = {
-                        if (
-                            navController.currentBackStackEntry?.id == entry.id &&
-                            !pnrViewModel.state.value.isBusy(pnrNumber)
-                        ) {
-                            pnrViewModel.deletePnr(
-                                pnrNumber,
-                                originEntryId = entry.id
+                            pnrViewModel.refreshPnr(
+                                pnrNumber
                             )
                         }
                     },
-                    onBack = { navController.popBackStack() }
+
+                    onDelete = {
+                        if (
+                            activeActionAllowed(entry, pnrNumber)
+                        ) {
+                            storageController.moveToBin(
+                                pnrNumber,
+                                entry.id
+                            )
+                        }
+                    },
+
+                    onArchive = {
+                        if (
+                            activeActionAllowed(entry, pnrNumber)
+                        ) {
+                            storageController.archive(
+                                pnrNumber,
+                                entry.id
+                            )
+                        }
+                    },
+
+                    onBack = {
+                        navController.popBackStack()
+                    }
                 )
             }
         }
@@ -384,41 +569,114 @@ fun AppNavigation(
            SETTINGS
         ================================================= */
 
-        composable(Routes.SETTINGS) {
-            AppScreenBackground(screen = PnrScreenType.SETTINGS) {
+        composable(Routes.SETTINGS) { entry ->
+
+            fun isCurrent(): Boolean =
+                navController.currentBackStackEntry?.id ==
+                        entry.id &&
+                        entry.lifecycle.currentState.isAtLeast(
+                            Lifecycle.State.RESUMED
+                        )
+
+            AppScreenBackground(
+                screen = PnrScreenType.SETTINGS
+            ) {
                 SettingsScreen(
                     settings = themeSettings,
-                    onModeSelected = onThemeModeSelected,
-                    onPaletteSelected = onThemePaletteSelected,
-                    onStyleSelected = onThemeStyleSelected,
-                    onTimeFormatSelected = onTimeFormatSelected,
+
+                    onModeSelected =
+                        onThemeModeSelected,
+
+                    onPaletteSelected =
+                        onThemePaletteSelected,
+
+                    onStyleSelected =
+                        onThemeStyleSelected,
+
+                    onTimeFormatSelected =
+                        onTimeFormatSelected,
+
                     onReset = onThemeReset,
-                    onBack = { navController.popBackStack() },
+
+                    onBack = {
+                        navController.popBackStack()
+                    },
+
                     onPoliciesClick = {
-                        navController.navigate(Routes.POLICIES) {
+                        navController.navigate(
+                            Routes.POLICIES
+                        ) {
                             launchSingleTop = true
                         }
                     },
-                    onReportBug = { openProjectLink("/issues") },
-                    onViewSource = { openProjectLink() }
+
+                    onReportBug = {
+                        openProjectLink("/issues")
+                    },
+
+                    onViewSource = {
+                        openProjectLink()
+                    },
+
+                    storage = StorageSettingsActions(
+                        onArchive = {
+                            if (isCurrent()) {
+                                navController.navigate(
+                                    Routes.ARCHIVE
+                                ) {
+                                    launchSingleTop = true
+                                }
+                            }
+                        },
+
+                        onBin = {
+                            if (isCurrent()) {
+                                navController.navigate(
+                                    Routes.BIN
+                                ) {
+                                    launchSingleTop = true
+                                }
+                            }
+                        }
+                    )
                 )
             }
         }
 
         /* =================================================
-           POLICIES & LEGAL
+           POLICIES AND LEGAL
         ================================================= */
 
         composable(Routes.POLICIES) {
-            AppScreenBackground(screen = PnrScreenType.SETTINGS) {
+
+            AppScreenBackground(
+                screen = PnrScreenType.SETTINGS
+            ) {
                 PoliciesScreen(
-                    onBack = { navController.popBackStack() },
-                    onReportBug = { openProjectLink("/issues") },
+                    onBack = {
+                        navController.popBackStack()
+                    },
+
+                    onReportBug = {
+                        openProjectLink("/issues")
+                    },
+
                     onOpenLicense = {
-                        openProjectLink("/blob/main/LICENSE.md")
+                        openProjectLink(
+                            "/blob/main/LICENSE.md"
+                        )
                     }
                 )
             }
         }
+
+        /* =================================================
+           ARCHIVE AND BIN
+        ================================================= */
+
+        pnrStorageDestinations(
+            navController = navController,
+            viewModel = pnrViewModel
+        )
     }
 }

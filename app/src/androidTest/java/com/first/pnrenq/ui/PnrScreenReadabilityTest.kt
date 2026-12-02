@@ -402,6 +402,16 @@ class PnrScreenReadabilityTest {
                 .assertHeightIsAtLeast(48.dp)
         }
 
+        val pnrBounds = rule.onNodeWithText(record.pnrNumber).performScrollTo().getUnclippedBoundsInRoot()
+        val copyBounds = rule.onNodeWithContentDescription("Copy PNR ending in 6789")
+            .getUnclippedBoundsInRoot()
+        assertEquals(
+            (pnrBounds.top.value + pnrBounds.bottom.value) / 2,
+            (copyBounds.top.value + copyBounds.bottom.value) / 2,
+            1f
+        )
+        assertTrue(copyBounds.left >= pnrBounds.right)
+
         val current =
             "CNF/B2/35/LB (allocation differs)"
 

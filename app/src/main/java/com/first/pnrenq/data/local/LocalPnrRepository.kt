@@ -1,3 +1,4 @@
+
 package com.first.pnrenq.data.local
 
 import com.first.pnrenq.domain.model.PnrInfo
@@ -18,22 +19,50 @@ class LocalPnrRepository(
     private val dao: PnrDao
 ) {
 
+    // Complete storage access retained for persistence operations.
+
     fun observeAll(): Flow<List<PnrInfo>> =
         observeAllWithIssues()
             .map { it.pnrs }
             .distinctUntilChanged()
 
-    internal fun observeAllWithIssues(): Flow<SavedPnrReadResult> =
-        dao.observeAll().mapSavedSnapshots(
+    internal fun observeAllWithIssues():
+            Flow<SavedPnrReadResult> =
+        mapReadResults(dao.observeAll())
+
+    // Application-facing access.
+
+    fun observeActive(): Flow<List<PnrInfo>> =
+        observeActiveWithIssues()
+            .map { it.pnrs }
+            .distinctUntilChanged()
+
+    internal fun observeActiveWithIssues():
+            Flow<SavedPnrReadResult> =
+        mapReadResults(dao.observeActive())
+
+    /**
+     * Preserve the existing bounded snapshot mapping,
+     * unreadable-record isolation and equivalent-result
+     * suppression for both query types.
+     */
+    private fun mapReadResults(
+        source: Flow<List<PnrWithPassengers>>
+    ): Flow<SavedPnrReadResult> =
+        source.mapSavedSnapshots(
             keyOf = { it.pnr.pnrNumber },
 
             mapRow = { record ->
-                record.pnr.pnrNumber to record.toDomainOrNull()
+                record.pnr.pnrNumber to
+                        record.toDomainOrNull()
             },
 
             assemble = { rows ->
-                val readable = ArrayList<PnrInfo>(rows.size)
-                val unreadable = mutableListOf<String>()
+                val readable =
+                    ArrayList<PnrInfo>(rows.size)
+
+                val unreadable =
+                    mutableListOf<String>()
 
                 for ((number, pnr) in rows) {
                     if (pnr == null) {
@@ -50,29 +79,78 @@ class LocalPnrRepository(
             }
         ).flowOn(Dispatchers.Default)
 
-    fun observeByPnr(pnr: String): Flow<PnrInfo?> {
-        require(isValidPnr(pnr)) {
-            "Invalid PNR number"
-        }
+    fun observeByPnr(
+        pnr: String
+    ): Flow<PnrInfo?> {
+        validatePnrNumber(pnr)
 
-        return dao.observeByPnr(pnr)
+        return mapSingleRecord(
+            dao.observeByPnr(pnr)
+        )
+    }
+
+    fun observeActiveByPnr(
+        pnr: String
+    ): Flow<PnrInfo?> {
+        validatePnrNumber(pnr)
+
+        return mapSingleRecord(
+            dao.observeActiveByPnr(pnr)
+        )
+    }
+
+    private fun mapSingleRecord(
+        source: Flow<PnrWithPassengers?>
+    ): Flow<PnrInfo?> =
+        source
             .distinctUntilChanged()
             .map { it?.toDomainOrNull() }
             .distinctUntilChanged()
             .flowOn(Dispatchers.Default)
-    }
 
-    /** Null means absent or unreadable; re-adding a valid PNR can repair it. */
-    suspend fun getByPnr(pnr: String): PnrInfo? {
-        require(isValidPnr(pnr)) {
-            "Invalid PNR number"
-        }
+    /**
+     * Complete snapshot access.
+     *
+     * Null means absent or unreadable.
+     */
+    suspend fun getByPnr(
+        pnr: String
+    ): PnrInfo? {
+        validatePnrNumber(pnr)
 
-        val record = dao.getByPnr(pnr) ?: return null
+        val record =
+            dao.getByPnr(pnr) ?: return null
 
         return withContext(Dispatchers.Default) {
             record.toDomainOrNull()
         }
+    }
+
+    /**
+     * Active-only snapshot access.
+     *
+     * Null may represent a missing, unreadable,
+     * archived or trashed reservation.
+     */
+    suspend fun getActiveByPnr(
+        pnr: String
+    ): PnrInfo? {
+        validatePnrNumber(pnr)
+
+        val record =
+            dao.getActiveByPnr(pnr) ?: return null
+
+        return withContext(Dispatchers.Default) {
+            record.toDomainOrNull()
+        }
+    }
+
+    suspend fun getLifecycle(
+        pnr: String
+    ): PnrLifecycleEntity? {
+        validatePnrNumber(pnr)
+
+        return dao.getLifecycle(pnr)
     }
 
     suspend fun save(pnr: PnrInfo) {
@@ -84,13 +162,56 @@ class LocalPnrRepository(
         )
     }
 
-    suspend fun saveIfExists(pnr: PnrInfo): Boolean {
+    suspend fun saveIfExists(
+        pnr: PnrInfo
+    ): Boolean {
         validate(pnr)
 
         return dao.savePnrIfExists(
             pnr = pnr.toSavedEntity(),
             passengers = pnr.toPassengerEntities()
         )
+    }
+
+    /**
+     * Save a new or existing active reservation.
+     *
+     * False indicates that lifecycle metadata
+     * prevents this write.
+     */
+    suspend fun saveActive(
+        pnr: PnrInfo
+    ): Boolean {
+        validate(pnr)
+
+        return dao.saveActivePnr(
+            pnr = pnr.toSavedEntity(),
+            passengers = pnr.toPassengerEntities()
+        )
+    }
+
+    /**
+     * Update an existing active reservation only.
+     *
+     * False indicates a missing or non-active record.
+     */
+    suspend fun saveActiveIfExists(
+        pnr: PnrInfo
+    ): Boolean {
+        validate(pnr)
+
+        return dao.saveActivePnrIfExists(
+            pnr = pnr.toSavedEntity(),
+            passengers = pnr.toPassengerEntities()
+        )
+    }
+
+    private fun validatePnrNumber(
+        pnr: String
+    ) {
+        require(isValidPnr(pnr)) {
+            "Invalid PNR number"
+        }
     }
 
     private fun validate(pnr: PnrInfo) {
@@ -114,11 +235,27 @@ class LocalPnrRepository(
         }
     }
 
+    /**
+     * Existing low-level storage deletion.
+     *
+     * Application-facing deletion uses a separate guard.
+     */
     suspend fun delete(pnr: String) {
-        require(isValidPnr(pnr)) {
-            "Invalid PNR number"
-        }
+        validatePnrNumber(pnr)
 
         dao.deleteByPnr(pnr)
+    }
+
+    /**
+     * Compatibility operation until the Bin UI is ready.
+     *
+     * Never deletes an archived or trashed reservation.
+     */
+    suspend fun deleteActive(
+        pnr: String
+    ): Boolean {
+        validatePnrNumber(pnr)
+
+        return dao.deleteActiveByPnr(pnr) == 1
     }
 }

@@ -56,7 +56,8 @@ fun SettingsScreen(
     onPoliciesClick: () -> Unit,
     onReportBug: () -> Unit,
     onViewSource: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    storage: StorageSettingsActions? = null
 ) {
     val scheme = MaterialTheme.colorScheme
 
@@ -68,6 +69,7 @@ fun SettingsScreen(
         modifier = modifier,
         containerColor = Color.Transparent,
         contentColor = scheme.onBackground,
+
         topBar = {
             PnrAdaptiveTopBar(
                 title = "Settings",
@@ -81,7 +83,9 @@ fun SettingsScreen(
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+
+            verticalArrangement =
+                Arrangement.spacedBy(18.dp)
         ) {
             Text(
                 text = "Make it yours",
@@ -223,7 +227,8 @@ fun SettingsScreen(
             ) {
                 Column(
                     modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement =
+                        Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
                         text = "Current preferences",
@@ -246,6 +251,19 @@ fun SettingsScreen(
                         color = scheme.onPrimaryContainer
                     )
                 }
+            }
+
+            /* -----------------------------------------
+               ARCHIVE
+            ----------------------------------------- */
+
+            storage?.let {
+                StorageSettingsLink(
+                    title = "Archive",
+                    description = "View and recover archived journeys",
+                    icon = com.first.pnrenq.R.drawable.ic_pnr_archive,
+                    onClick = it.onArchive
+                )
             }
 
             /* -----------------------------------------
@@ -284,6 +302,20 @@ fun SettingsScreen(
             )
 
             /* -----------------------------------------
+               BIN
+            ----------------------------------------- */
+
+            storage?.let {
+                StorageSettingsLink(
+                    title = "Bin",
+                    description =
+                        "Recover or permanently delete saved reservations",
+                    icon = com.first.pnrenq.R.drawable.ic_pnr_delete,
+                    onClick = it.onBin
+                )
+            }
+
+            /* -----------------------------------------
                SUPPORT & LEGAL — DROPDOWN
             ----------------------------------------- */
 
@@ -293,7 +325,10 @@ fun SettingsScreen(
                 selectedTitle = "Help & information",
                 selectedDescription =
                     "Privacy, policies and project support",
-                expanded = expandedSection == "support_legal",
+
+                expanded =
+                    expandedSection == "support_legal",
+
                 onToggle = {
                     expandedSection =
                         if (expandedSection == "support_legal") {
@@ -468,7 +503,8 @@ private fun SettingsDropdownSection(
                 if (stacked) {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement =
+                            Arrangement.spacedBy(8.dp)
                     ) {
                         SettingsDropdownText(
                             title = title,
@@ -478,7 +514,8 @@ private fun SettingsDropdownSection(
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment =
+                                Alignment.CenterVertically
                         ) {
                             selectedPreview?.invoke()
 
@@ -490,8 +527,10 @@ private fun SettingsDropdownSection(
                 } else {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalAlignment =
+                            Alignment.CenterVertically,
+                        horizontalArrangement =
+                            Arrangement.spacedBy(12.dp)
                     ) {
                         selectedPreview?.invoke()
 
@@ -658,11 +697,13 @@ private fun SettingsOptionRow(
             if (stacked) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement =
+                        Arrangement.spacedBy(6.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment =
+                            Alignment.CenterVertically
                     ) {
                         leading?.invoke()
 
@@ -681,7 +722,8 @@ private fun SettingsOptionRow(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement =
+                        Arrangement.spacedBy(12.dp)
                 ) {
                     leading?.invoke()
 
@@ -749,8 +791,10 @@ private fun SettingsRadioIndicator(
     ) {
         RadioButton(
             selected = selected,
+
             // The containing selectable row owns the only action.
             onClick = null,
+
             colors = RadioButtonDefaults.colors(
                 selectedColor = pnrControlColor(
                     scheme.primary,
@@ -804,7 +848,7 @@ private fun ThemePreviewCard(
                     .clip(RoundedCornerShape(18.dp))
             ) {
                 // The background follows the content's final measured size.
-                // It must not force the preview to occupy the available height.
+                // It must not force the preview to occupy available height.
                 AppScreenBackground(
                     screen = PnrScreenType.SETTINGS,
                     modifier = Modifier.matchParentSize()
@@ -816,7 +860,8 @@ private fun ThemePreviewCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement =
+                        Arrangement.spacedBy(8.dp)
                 ) {
                     Surface(
                         shape = RoundedCornerShape(9.dp),

@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.annotation.MainThread
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.first.pnrenq.data.local.BinRetentionPreferences
 import com.first.pnrenq.data.local.LocalPnrRepository
 import com.first.pnrenq.data.local.PnrDatabaseProvider
 import com.first.pnrenq.data.remote.PnrCheckException
@@ -25,10 +26,10 @@ import kotlinx.coroutines.launch
 class PnrViewModel internal constructor(
     application: Application,
     private val repository: PnrViewModelDataSource,
-    private val lookup: suspend (String) -> PnrInfo
+    private val lookup: suspend (String) -> PnrInfo,
+    storageSource: PnrStorageDataSource? = null
 ) : AndroidViewModel(application) {
 
-    // Preserve the constructor used by the default AndroidViewModel factory.
     constructor(application: Application) : this(
         application,
         LocalPnrViewModelDataSource(
@@ -36,14 +37,39 @@ class PnrViewModel internal constructor(
                 PnrDatabaseProvider.get(application).pnrDao()
             )
         ),
-        RemotePnrChecker::check
+        RemotePnrChecker::check,
+        LocalPnrStorageDataSource(
+            PnrDatabaseProvider.get(application).lifecycleDao(),
+            BinRetentionPreferences(application)
+        )
     )
 
     private val coordinator = PnrOperationCoordinator()
     private val navigationQueue = PnrNavigationQueue()
+
     private val _state = MutableStateFlow(PnrUiState())
+
     val state: StateFlow<PnrUiState> = _state.asStateFlow()
-    val navigationEvents: Flow<PnrNavigationEvent> = navigationQueue.events
+
+    val navigationEvents: Flow<PnrNavigationEvent> =
+        navigationQueue.events
+
+    val storage: PnrStorageController? =
+        storageSource?.let { source ->
+            PnrStorageController(
+                scope = viewModelScope,
+                source = source,
+                coordinator = coordinator,
+                onActiveRemoved = { pnr, originEntryId ->
+                    navigationQueue.enqueue(
+                        PnrNavigationEvent.ReturnAfterDelete(
+                            pnr,
+                            originEntryId
+                        )
+                    )
+                }
+            )
+        }
 
     private var loadJob: Job? = null
     private var loadGeneration = 0L
@@ -53,8 +79,9 @@ class PnrViewModel internal constructor(
         loadSavedPnrs()
     }
 
-    // UI actions and all state mutations are confined to the main thread.
-    private fun updateState(transform: (PnrUiState) -> PnrUiState) {
+    private fun updateState(
+        transform: (PnrUiState) -> PnrUiState
+    ) {
         _state.value = transform(_state.value)
     }
 
@@ -62,10 +89,10 @@ class PnrViewModel internal constructor(
     fun loadSavedPnrs() {
         loadGeneration += 1
         val generation = loadGeneration
+
         loadJob?.cancel()
 
         updateState {
-            // Retain the previous warning until a successful read replaces it.
             it.copy(isLoading = true)
         }
 
@@ -77,7 +104,9 @@ class PnrViewModel internal constructor(
                             it.copy(
                                 pnrs = result.pnrs,
                                 isLoading = false,
-                                loadError = unreadableMessage(result.unreadablePnrs),
+                                loadError = unreadableMessage(
+                                    result.unreadablePnrs
+                                ),
                                 unreadablePnrs = result.unreadablePnrs
                             )
                         }
@@ -90,7 +119,8 @@ class PnrViewModel internal constructor(
                     updateState {
                         it.copy(
                             isLoading = false,
-                            loadError = "Unable to load saved PNRs. Please retry.",
+                            loadError =
+                                "Unable to load saved PNRs. Please retry.",
                             unreadablePnrs = emptyList()
                         )
                     }
@@ -99,12 +129,15 @@ class PnrViewModel internal constructor(
         }
     }
 
-    private fun unreadableMessage(pnrs: List<String>): String? {
+    private fun unreadableMessage(
+        pnrs: List<String>
+    ): String? {
         if (pnrs.isEmpty()) return null
 
         val endings = pnrs.take(3).joinToString(", ") {
             "…${it.takeLast(4)}"
         }
+
         val more = if (pnrs.size > 3) {
             ", and ${pnrs.size - 3} more"
         } else {
@@ -117,20 +150,26 @@ class PnrViewModel internal constructor(
 
     @MainThread
     fun clearAddError() {
-        updateState { it.copy(addError = null) }
-    }
-
-    /** Compatibility for the existing screens; never discard scoped feedback. */
-    @MainThread
-    fun clearDetailsMessage() {
         updateState {
-            it.copy(detailsMessage = null, messagePnr = null)
+            it.copy(addError = null)
         }
     }
 
-    /** A late acknowledgement must not clear a newer message for this PNR. */
     @MainThread
-    fun clearOperationMessage(pnr: String, messageId: Long) {
+    fun clearDetailsMessage() {
+        updateState {
+            it.copy(
+                detailsMessage = null,
+                messagePnr = null
+            )
+        }
+    }
+
+    @MainThread
+    fun clearOperationMessage(
+        pnr: String,
+        messageId: Long
+    ) {
         updateState { state ->
             if (state.operationMessages[pnr]?.id == messageId) {
                 state.withoutOperationMessage(pnr)
@@ -140,11 +179,21 @@ class PnrViewModel internal constructor(
         }
     }
 
-    private fun PnrUiState.withoutOperationMessage(pnr: String): PnrUiState =
+    private fun PnrUiState.withoutOperationMessage(
+        pnr: String
+    ): PnrUiState =
         copy(
             operationMessages = operationMessages - pnr,
-            detailsMessage = if (messagePnr == pnr) null else detailsMessage,
-            messagePnr = if (messagePnr == pnr) null else messagePnr
+            detailsMessage = if (messagePnr == pnr) {
+                null
+            } else {
+                detailsMessage
+            },
+            messagePnr = if (messagePnr == pnr) {
+                null
+            } else {
+                messagePnr
+            }
         )
 
     private fun PnrUiState.withOperationMessage(
@@ -152,30 +201,41 @@ class PnrViewModel internal constructor(
         kind: PnrMessageKind,
         text: String
     ): PnrUiState {
-        val message = PnrOperationMessage(++nextMessageId, kind, text)
+        val message = PnrOperationMessage(
+            ++nextMessageId,
+            kind,
+            text
+        )
 
         return copy(
-            operationMessages = operationMessages + (pnr to message),
+            operationMessages =
+                operationMessages + (pnr to message),
             detailsMessage = text,
             messagePnr = pnr
         )
     }
 
     @MainThread
-    fun checkPnr(pnr: String, requestId: String? = null) {
+    fun checkPnr(
+        pnr: String,
+        requestId: String? = null
+    ) {
         if (_state.value.isChecking) return
 
         if (!isValidPnr(pnr)) {
             updateState {
-                it.copy(addError = "Enter a valid 10-digit PNR")
+                it.copy(
+                    addError = "Enter a valid 10-digit PNR"
+                )
             }
             return
         }
 
-        // Acquire inside the coroutine: if the scope is already cancelled,
-        // no operation lock or busy state is created.
         viewModelScope.launch {
-            if (_state.value.isChecking || !coordinator.tryAcquire(pnr)) {
+            if (
+                _state.value.isChecking ||
+                !coordinator.tryAcquire(pnr)
+            ) {
                 return@launch
             }
 
@@ -194,25 +254,38 @@ class PnrViewModel internal constructor(
 
                 if (existing == null) {
                     val result = lookup(pnr)
+
                     currentCoroutineContext().ensureActive()
+
                     repository.save(result)
                 }
 
                 saved = true
+
             } catch (e: CancellationException) {
                 throw e
+
             } catch (e: PnrCheckException) {
-                updateState { it.copy(addError = e.message) }
+                updateState {
+                    it.copy(addError = e.message)
+                }
+
             } catch (_: Exception) {
                 updateState {
                     it.copy(
-                        addError = "Unable to save PNR. Please try again."
+                        addError =
+                            "Unable to save PNR. Please try again."
                     )
                 }
+
             } finally {
                 coordinator.release(pnr)
+
                 updateState {
-                    it.copy(isChecking = false, checkingPnr = null)
+                    it.copy(
+                        isChecking = false,
+                        checkingPnr = null
+                    )
                 }
             }
 
@@ -220,7 +293,10 @@ class PnrViewModel internal constructor(
                 currentCoroutineContext().ensureActive()
 
                 navigationQueue.enqueue(
-                    PnrNavigationEvent.OpenDetails(pnr, requestId)
+                    PnrNavigationEvent.OpenDetails(
+                        pnr,
+                        requestId
+                    )
                 )
             }
         }
@@ -231,18 +307,26 @@ class PnrViewModel internal constructor(
         if (!isValidPnr(pnr)) return
 
         viewModelScope.launch {
-            if (!coordinator.tryAcquire(pnr)) return@launch
+            if (!coordinator.tryAcquire(pnr)) {
+                return@launch
+            }
 
             var message: String? = null
 
             try {
                 updateState {
                     it.withoutOperationMessage(pnr).copy(
-                        refreshingPnrs = it.refreshingPnrs + pnr
+                        refreshingPnrs =
+                            it.refreshingPnrs + pnr
                     )
                 }
 
+                repository.ensureRefreshAllowed(pnr)
+
+                currentCoroutineContext().ensureActive()
+
                 val result = lookup(pnr)
+
                 currentCoroutineContext().ensureActive()
 
                 message = if (repository.saveIfExists(result)) {
@@ -250,18 +334,24 @@ class PnrViewModel internal constructor(
                 } else {
                     "Saved PNR was not found."
                 }
+
             } catch (e: CancellationException) {
                 throw e
+
             } catch (e: PnrCheckException) {
                 message = e.message
+
             } catch (_: Exception) {
-                message = "Unable to refresh. Your saved result is unchanged."
+                message =
+                    "Unable to refresh. Your saved result is unchanged."
+
             } finally {
                 coordinator.release(pnr)
 
                 updateState { state ->
                     val idle = state.copy(
-                        refreshingPnrs = state.refreshingPnrs - pnr
+                        refreshingPnrs =
+                            state.refreshingPnrs - pnr
                     )
 
                     val text = message
@@ -281,11 +371,24 @@ class PnrViewModel internal constructor(
     }
 
     @MainThread
-    fun deletePnr(pnr: String, originEntryId: String? = null) {
+    fun deletePnr(
+        pnr: String,
+        originEntryId: String? = null
+    ) {
         if (!isValidPnr(pnr)) return
 
+        // Production always supplies a storage controller.
+        // Ordinary deletion must therefore go through Bin.
+        storage?.let {
+            it.moveToBin(pnr, originEntryId)
+            return
+        }
+
+        // Compatibility path for isolated legacy test doubles.
         viewModelScope.launch {
-            if (!coordinator.tryAcquire(pnr)) return@launch
+            if (!coordinator.tryAcquire(pnr)) {
+                return@launch
+            }
 
             var deleted = false
             var message: String? = null
@@ -298,11 +401,18 @@ class PnrViewModel internal constructor(
                 }
 
                 repository.delete(pnr)
+
                 deleted = true
+
             } catch (e: CancellationException) {
                 throw e
+
+            } catch (e: PnrCheckException) {
+                message = e.message
+
             } catch (_: Exception) {
                 message = "Unable to delete PNR. Please try again."
+
             } finally {
                 coordinator.release(pnr)
 
@@ -329,7 +439,10 @@ class PnrViewModel internal constructor(
                 currentCoroutineContext().ensureActive()
 
                 navigationQueue.enqueue(
-                    PnrNavigationEvent.ReturnAfterDelete(pnr, originEntryId)
+                    PnrNavigationEvent.ReturnAfterDelete(
+                        pnr,
+                        originEntryId
+                    )
                 )
             }
         }

@@ -8,6 +8,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 
 import com.first.pnrenq.domain.model.PnrDetails
 import com.first.pnrenq.domain.model.PnrInfo
+import com.first.pnrenq.ui.details.DetailsScreen
 import com.first.pnrenq.ui.theme.PnrenqTheme
 
 import java.time.Clock
@@ -97,17 +98,76 @@ class HomeJourneyTimeTest {
         assertPastJourney()
     }
 
+    @Test
+    fun ongoingJourneyAppearsWithIndicatorAndMovesToPastAtArrival() {
+        val arrival = Instant.parse("2026-12-25T21:00:00Z")
+        val time = AtomicReference(departure.minusMillis(100))
+        val record = scheduledRecord()
+        showHome(time, listOf(record))
+
+        rule.onNodeWithText("Upcoming journeys").assertExists()
+        rule.onNodeWithContentDescription("Ongoing journey").assertDoesNotExist()
+        time.set(departure)
+
+        rule.waitUntil(10_000L) {
+            rule.onAllNodesWithText("Ongoing journeys").fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithContentDescription("Ongoing journey", useUnmergedTree = true).assertExists()
+        rule.onNodeWithContentDescription("Archive saved PNR ending in 7890").assertExists()
+        rule.onNodeWithText("Upcoming journeys").assertDoesNotExist()
+
+        val scenario = rule.activityRule.scenario
+        scenario.moveToState(Lifecycle.State.CREATED)
+        try {
+            time.set(arrival)
+        } finally {
+            scenario.moveToState(Lifecycle.State.RESUMED)
+        }
+
+        assertPastJourney()
+        rule.onNodeWithText("Ongoing journeys").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Ongoing journey", useUnmergedTree = true).assertDoesNotExist()
+        rule.onNodeWithContentDescription("Past journey", useUnmergedTree = true).assertExists()
+        rule.onNodeWithContentDescription("Archive saved PNR ending in 7890").assertDoesNotExist()
+    }
+
+    @Test
+    fun detailsShowsAnOngoingJourneyLabelDuringTheScheduledWindow() {
+        rule.setContent {
+            PnrenqTheme {
+                DetailsScreen(
+                    pnr = scheduledRecord(),
+                    isRefreshing = false,
+                    onRefresh = {},
+                    onDelete = {},
+                    onBack = {},
+                    clock = Clock.fixed(departure, ZoneOffset.UTC)
+                )
+            }
+        }
+
+        rule.onNodeWithText("Ongoing journey").assertIsDisplayed()
+    }
+
+    private fun scheduledRecord(): PnrInfo = records.single().let { record ->
+        record.copy(
+            details = record.details.copy(arrivalDate = "2026-12-26", arrivalTime = "02:30")
+        )
+    }
+
     private fun showHome(
-        time: AtomicReference<Instant>
+        time: AtomicReference<Instant>,
+        pnrs: List<PnrInfo> = records
     ) {
         val clock = MutableClock(time)
 
         rule.setContent {
             PnrenqTheme {
                 HomeScreen(
-                    pnrs = records,
+                    pnrs = pnrs,
                     onAddClick = {},
                     onPnrClick = {},
+                    onArchivePnr = {},
                     clock = clock
                 )
             }

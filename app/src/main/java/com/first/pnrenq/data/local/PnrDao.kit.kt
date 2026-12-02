@@ -1,3 +1,4 @@
+
 package com.first.pnrenq.data.local
 
 import androidx.room.Dao
@@ -22,6 +23,8 @@ data class PnrWithPassengers(
 
 @Dao
 abstract class PnrDao {
+
+    // Complete snapshot access for persistence and migration operations.
 
     @Transaction
     @Query("""
@@ -49,6 +52,64 @@ abstract class PnrDao {
     abstract suspend fun getByPnr(
         pnr: String
     ): PnrWithPassengers?
+
+    // Application-facing access excludes Archive and Bin.
+
+    @Transaction
+    @Query("""
+        SELECT * FROM saved_pnrs
+        WHERE NOT EXISTS (
+            SELECT 1
+            FROM pnr_lifecycle
+            WHERE pnr_lifecycle.pnrNumber =
+                saved_pnrs.pnrNumber
+        )
+        ORDER BY lastCheckedAtMillis DESC
+    """)
+    abstract fun observeActive():
+            Flow<List<PnrWithPassengers>>
+
+    @Transaction
+    @Query("""
+        SELECT * FROM saved_pnrs
+        WHERE pnrNumber = :pnr
+            AND NOT EXISTS (
+                SELECT 1
+                FROM pnr_lifecycle
+                WHERE pnr_lifecycle.pnrNumber =
+                    saved_pnrs.pnrNumber
+            )
+        LIMIT 1
+    """)
+    abstract fun observeActiveByPnr(
+        pnr: String
+    ): Flow<PnrWithPassengers?>
+
+    @Transaction
+    @Query("""
+        SELECT * FROM saved_pnrs
+        WHERE pnrNumber = :pnr
+            AND NOT EXISTS (
+                SELECT 1
+                FROM pnr_lifecycle
+                WHERE pnr_lifecycle.pnrNumber =
+                    saved_pnrs.pnrNumber
+            )
+        LIMIT 1
+    """)
+    abstract suspend fun getActiveByPnr(
+        pnr: String
+    ): PnrWithPassengers?
+
+    @Query("""
+        SELECT *
+        FROM pnr_lifecycle
+        WHERE pnrNumber = :pnr
+        LIMIT 1
+    """)
+    abstract suspend fun getLifecycle(
+        pnr: String
+    ): PnrLifecycleEntity?
 
     @Query("""
         SELECT createdAtMillis FROM saved_pnrs
@@ -90,6 +151,29 @@ abstract class PnrDao {
         pnr: String
     )
 
+    /**
+     * Temporary compatibility operation for the existing Delete UI.
+     *
+     * Unlike the raw deletion method, this cannot remove a
+     * reservation currently in Archive or Bin.
+     *
+     * The application will switch to soft deletion when
+     * the recovery interface is connected.
+     */
+    @Query("""
+        DELETE FROM saved_pnrs
+        WHERE pnrNumber = :pnr
+            AND NOT EXISTS (
+                SELECT 1
+                FROM pnr_lifecycle
+                WHERE pnr_lifecycle.pnrNumber =
+                    saved_pnrs.pnrNumber
+            )
+    """)
+    abstract suspend fun deleteActiveByPnr(
+        pnr: String
+    ): Int
+
     @Transaction
     open suspend fun savePnr(
         pnr: SavedPnrEntity,
@@ -114,6 +198,67 @@ abstract class PnrDao {
         passengers: List<PassengerEntity>
     ): Boolean {
         validateSnapshot(pnr, passengers)
+
+        val originalCreatedAt =
+            getCreatedAt(pnr.pnrNumber) ?: return false
+
+        writeSnapshot(
+            pnr,
+            passengers,
+            originalCreatedAt
+        )
+
+        return true
+    }
+
+    /**
+     * Application-facing save operation.
+     *
+     * A new reservation can be inserted, and an existing
+     * active reservation can be updated.
+     *
+     * Archived and trashed reservations must be recovered
+     * explicitly before an application-facing save.
+     */
+    @Transaction
+    open suspend fun saveActivePnr(
+        pnr: SavedPnrEntity,
+        passengers: List<PassengerEntity>
+    ): Boolean {
+        validateSnapshot(pnr, passengers)
+
+        if (getLifecycle(pnr.pnrNumber) != null) {
+            return false
+        }
+
+        val originalCreatedAt =
+            getCreatedAt(pnr.pnrNumber)
+
+        writeSnapshot(
+            pnr,
+            passengers,
+            originalCreatedAt
+        )
+
+        return true
+    }
+
+    /**
+     * Refresh only an existing active reservation.
+     *
+     * The lifecycle check and complete snapshot update
+     * run inside the same Room transaction.
+     */
+    @Transaction
+    open suspend fun saveActivePnrIfExists(
+        pnr: SavedPnrEntity,
+        passengers: List<PassengerEntity>
+    ): Boolean {
+        validateSnapshot(pnr, passengers)
+
+        if (getLifecycle(pnr.pnrNumber) != null) {
+            return false
+        }
 
         val originalCreatedAt =
             getCreatedAt(pnr.pnrNumber) ?: return false
@@ -159,7 +304,7 @@ abstract class PnrDao {
         }
     }
 
-    // Only called by the two transactional entry points above.
+    // Called only within transactional save operations.
     private suspend fun writeSnapshot(
         pnr: SavedPnrEntity,
         passengers: List<PassengerEntity>,

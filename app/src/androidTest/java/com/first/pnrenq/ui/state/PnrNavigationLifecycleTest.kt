@@ -158,10 +158,9 @@ class PnrNavigationLifecycleTest {
 
             val vm = PnrViewModel(
                 application,
-                repository
-            ) {
-                error("Unexpected network request")
-            }
+                repository,
+                lookup = { error("Unexpected network request") }
+            )
 
             val received = Channel<PnrNavigationEvent>(Channel.UNLIMITED)
 

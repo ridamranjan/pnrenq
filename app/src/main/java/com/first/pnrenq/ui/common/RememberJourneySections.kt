@@ -1,4 +1,4 @@
-package com.first.pnrenq.ui.home
+package com.first.pnrenq.ui.common
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect

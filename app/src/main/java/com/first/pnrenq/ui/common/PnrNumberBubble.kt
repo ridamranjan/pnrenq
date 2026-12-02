@@ -2,10 +2,13 @@ package com.first.pnrenq.ui.common
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -23,7 +26,8 @@ import com.first.pnrenq.ui.theme.ThemeText as Text
 fun PnrNumberBubble(
     pnrNumber: String,
     modifier: Modifier = Modifier,
-    emphasized: Boolean = false
+    emphasized: Boolean = false,
+    trailingAction: (@Composable () -> Unit)? = null
 ) {
     val scheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
@@ -106,12 +110,17 @@ fun PnrNumberBubble(
                 12.dp.roundToPx() * 2
             }
 
+            val actionWidth = with(density) {
+                if (trailingAction == null) 0 else 48.dp.roundToPx() + spacingWidth
+            }
+
             // Reserve two additional pixels for rounding differences.
             val requiredWidth =
                 labelWidth +
                         numberWidth +
                         spacingWidth +
                         bubblePaddingWidth +
+                        actionWidth +
                         2
 
             requiredWidth > constraints.maxWidth
@@ -132,9 +141,14 @@ fun PnrNumberBubble(
             )
         }
 
-        val numberContent: @Composable () -> Unit = {
+        val numberAndAction: @Composable RowScope.() -> Unit = {
             // Preserve the exact PNR, including leading zeros.
             Surface(
+                modifier = if (trailingAction == null) {
+                    Modifier
+                } else {
+                    Modifier.weight(1f, fill = false)
+                },
                 shape = CircleShape,
                 color = backgroundColor,
                 contentColor = foregroundColor,
@@ -158,6 +172,12 @@ fun PnrNumberBubble(
                     maxLines = Int.MAX_VALUE
                 )
             }
+
+            if (trailingAction != null) {
+                Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                    trailingAction()
+                }
+            }
         }
 
         if (stacked) {
@@ -166,7 +186,11 @@ fun PnrNumberBubble(
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 labelContent()
-                numberContent()
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    content = numberAndAction
+                )
             }
         } else {
             Row(
@@ -174,7 +198,7 @@ fun PnrNumberBubble(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 labelContent()
-                numberContent()
+                numberAndAction()
             }
         }
     }

@@ -1,3 +1,4 @@
+
 package com.first.pnrenq.ui.navigation
 
 import com.first.pnrenq.ui.state.PnrNavigationEvent
@@ -12,6 +13,9 @@ object Routes {
     const val SETTINGS = "settings"
     const val POLICIES = "policies"
 
+    const val ARCHIVE = "archive"
+    const val BIN = "bin"
+
     const val DETAILS_ARG = "pnr"
     const val DETAILS = "details/{$DETAILS_ARG}"
 
@@ -20,7 +24,8 @@ object Routes {
     }
 }
 
-internal const val ADD_REQUEST_KEY = "pnr_add_request_id"
+internal const val ADD_REQUEST_KEY =
+    "pnr_add_request_id"
 
 /** Unscoped or stale events must never change the active destination. */
 internal fun shouldHandleNavigationEvent(
@@ -30,6 +35,7 @@ internal fun shouldHandleNavigationEvent(
     activePnr: String?,
     activeAddRequestId: String?
 ): Boolean = when (event) {
+
     is PnrNavigationEvent.OpenDetails ->
         route == Routes.ADD &&
                 event.requestId != null &&

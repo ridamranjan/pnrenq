@@ -21,6 +21,32 @@ object PnrDatabaseProvider {
         }
     }
 
+    /**
+     * Introduces Archive and Bin lifecycle metadata without
+     * modifying existing PNR or passenger records.
+     *
+     * Existing reservations remain active because no lifecycle
+     * rows are inserted during migration.
+     */
+    internal val MIGRATION_2_3 = object : Migration(2, 3) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `pnr_lifecycle` (
+                    `pnrNumber` TEXT NOT NULL,
+                    `archivedAtMillis` INTEGER,
+                    `trashedAtMillis` INTEGER,
+                    PRIMARY KEY(`pnrNumber`),
+                    FOREIGN KEY(`pnrNumber`)
+                        REFERENCES `saved_pnrs`(`pnrNumber`)
+                        ON UPDATE NO ACTION
+                        ON DELETE CASCADE
+                )
+                """.trimIndent()
+            )
+        }
+    }
+
     fun get(context: Context): PnrDatabase {
         return instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
@@ -28,7 +54,10 @@ object PnrDatabaseProvider {
                 PnrDatabase::class.java,
                 "pnr_enq.db"
             )
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(
+                    MIGRATION_1_2,
+                    MIGRATION_2_3
+                )
                 .build()
                 .also {
                     instance = it

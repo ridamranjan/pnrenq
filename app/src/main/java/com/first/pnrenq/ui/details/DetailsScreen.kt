@@ -32,7 +32,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-
 import com.first.pnrenq.R
 import com.first.pnrenq.data.mock.MockPnrData
 import com.first.pnrenq.domain.model.PassengerStatus
@@ -44,6 +43,8 @@ import com.first.pnrenq.ui.common.PnrLoadWarning
 import com.first.pnrenq.ui.state.ScopedPnrFeedback
 import com.first.pnrenq.ui.state.PnrRecordState
 import com.first.pnrenq.ui.common.JourneyTimeline
+import com.first.pnrenq.ui.common.JourneyIndicator
+import com.first.pnrenq.ui.common.rememberJourneySections
 import com.first.pnrenq.ui.common.PnrAdaptiveTopBar
 import com.first.pnrenq.ui.common.availableText
 import com.first.pnrenq.ui.common.PnrNumberBubble
@@ -61,6 +62,7 @@ import com.first.pnrenq.ui.theme.isDarkAppearance
 import com.first.pnrenq.ui.theme.passengerBadgeColors
 import com.first.pnrenq.ui.theme.pnrAccentColors
 import com.first.pnrenq.ui.theme.ThemeText as Text
+import java.time.Clock
 
 @Composable
 fun DetailsScreen(
@@ -80,12 +82,14 @@ fun DetailsScreen(
     onRetry: () -> Unit = {},
     feedback: ScopedPnrFeedback? = null,
     onFeedbackShown: (String, Long) -> Unit = { _, _ -> },
-    isBusy: Boolean = isRefreshing
+    isBusy: Boolean = isRefreshing,
+    onArchive: (() -> Unit)? = null,
+    clock: Clock = Clock.systemUTC()
 ) {
     val scheme = MaterialTheme.colorScheme
     val snackbarHostState = remember { SnackbarHostState() }
 
-    var showDeleteDialog by rememberSaveable {
+    var showDeleteDialog by rememberSaveable(pnr?.pnrNumber) {
         mutableStateOf(false)
     }
 
@@ -118,9 +122,7 @@ fun DetailsScreen(
         when {
             recordState == PnrRecordState.LOADING && pnr == null -> {
                 Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(padding),
+                    modifier = Modifier.fillMaxSize().padding(padding),
                     contentAlignment = Alignment.Center
                 ) {
                     CircularProgressIndicator(
@@ -212,29 +214,30 @@ fun DetailsScreen(
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     if (loadError != null) {
-                        PnrLoadWarning(
-                            loadError,
-                            isLoading,
-                            onRetry
-                        )
+                        PnrLoadWarning(loadError, isLoading, onRetry)
                     }
 
+                    val journeys = rememberJourneySections(
+                        remember(pnr) { listOf(pnr) },
+                        clock
+                    )
+                    val past = journeys.past.isNotEmpty()
                     TrainSummaryCard(
                         pnr = pnr,
+                        ongoing = journeys.ongoing.isNotEmpty(),
+                        past = past,
                         isRefreshing = isRefreshing,
                         isBusy = isBusy,
                         onRefresh = onRefresh,
                         onDelete = {
                             showDeleteDialog = true
-                        }
+                        },
+                        onArchive = onArchive.takeUnless { past }
                     )
 
                     if (pnr.passengers.isNotEmpty()) {
                         PassengerListCard(pnr.passengers)
                     }
-
-                    // One shared explanation card for the entire PNR.
-                    // Each distinct current status appears only once.
 
                     JourneyInformationCard(pnr)
                     ReservationInformationCard(pnr = pnr)
@@ -249,16 +252,15 @@ fun DetailsScreen(
 
     if (showDeleteDialog && pnr != null) {
         AlertDialog(
-            onDismissRequest = {
-                showDeleteDialog = false
-            },
+            onDismissRequest = { showDeleteDialog = false },
             title = {
                 Text("Remove saved PNR?")
             },
             text = {
                 Text(
-                    "PNR ${pnr.pnrNumber} and its saved details " +
-                            "will be removed from this device."
+                    "Move the saved reservation ending in " +
+                            "${pnr.pnrNumber.takeLast(4)} to the Bin? " +
+                            "You can recover it from Settings before permanent deletion."
                 )
             },
             confirmButton = {
@@ -284,9 +286,7 @@ fun DetailsScreen(
             },
             dismissButton = {
                 TextButton(
-                    onClick = {
-                        showDeleteDialog = false
-                    }
+                    onClick = { showDeleteDialog = false }
                 ) {
                     Text("Cancel")
                 }
@@ -295,31 +295,25 @@ fun DetailsScreen(
     }
 }
 
-/* =========================================================
-   TRAIN SUMMARY — GRADIENT ACCENT SURFACE
-========================================================= */
-
 @Composable
 private fun TrainSummaryCard(
     pnr: PnrInfo,
+    ongoing: Boolean,
+    past: Boolean,
     isRefreshing: Boolean,
     isBusy: Boolean,
     onRefresh: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onArchive: (() -> Unit)?
 ) {
     val scheme = MaterialTheme.colorScheme
     val settings = LocalPnrVisualSettings.current
-
     val dark = isDarkAppearance(
         settings.mode,
         isSystemInDarkTheme()
     )
 
-    val accentStops = remember(
-        scheme,
-        settings,
-        dark
-    ) {
+    val accentStops = remember(scheme, settings, dark) {
         pnrAccentColors(
             baseColor = scheme.primaryContainer,
             foregroundColor = scheme.onPrimaryContainer,
@@ -329,7 +323,6 @@ private fun TrainSummaryCard(
         )
     }
 
-    // Account for the translucent circular action-button surface.
     val actionBackgrounds = remember(
         accentStops,
         scheme.onPrimaryContainer
@@ -354,148 +347,81 @@ private fun TrainSummaryCard(
             scheme.primary.copy(alpha = 0.24f)
         )
     ) {
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(18.dp)
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            val stacked =
-                maxWidth < 240.dp ||
-                        LocalDensity.current.fontScale >= 1.3f
-
-            Column(
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-
-                /* ---------- Train number and actions ---------- */
-
-                if (stacked) {
+                Box(modifier = Modifier.weight(1f)) {
                     TrainNumberTag(pnr.trainNumber)
+                }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        TrainSummaryActions(
-                            pnr = pnr,
-                            isRefreshing = isRefreshing,
-                            isBusy = isBusy,
-                            backgrounds = actionBackgrounds,
-                            onRefresh = onRefresh,
-                            onDelete = onDelete
-                        )
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier.weight(1f),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            TrainNumberTag(pnr.trainNumber)
+                TrainSummaryActions(
+                    pnr = pnr,
+                    isRefreshing = isRefreshing,
+                    isBusy = isBusy,
+                    backgrounds = actionBackgrounds,
+                    onRefresh = onRefresh,
+                    onDelete = onDelete,
+                    onArchive = onArchive
+                )
+            }
+
+            Text(
+                text = pnr.trainName,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = scheme.onPrimaryContainer
+            )
+
+            if (ongoing || past) {
+                JourneyIndicator(past = past, showLabel = true)
+            }
+
+            PnrNumberBubble(
+                pnrNumber = pnr.pnrNumber,
+                emphasized = true
+            ) {
+                DetailsCopyButton(
+                    pnr = pnr,
+                    backgrounds = listOf(accentStops)
+                )
+            }
+
+            HorizontalDivider(
+                color = scheme.onPrimaryContainer.copy(alpha = 0.20f)
+            )
+
+            JourneyTimeline(
+                fromStation = pnr.fromStation,
+                toStation = pnr.toStation,
+                journeyDate = pnr.journeyDate,
+                departureTime = pnr.details.departureTime,
+                arrivalDate = pnr.details.arrivalDate,
+                arrivalTime = pnr.details.arrivalTime,
+                duration = pnr.details.duration
+            )
+
+            if (isRefreshing) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics {
+                            contentDescription = "PNR operation in progress"
+                            liveRegion = LiveRegionMode.Polite
                         }
-
-                        TrainSummaryActions(
-                            pnr = pnr,
-                            isRefreshing = isRefreshing,
-                            isBusy = isBusy,
-                            backgrounds = actionBackgrounds,
-                            onRefresh = onRefresh,
-                            onDelete = onDelete
-                        )
-                    }
-                }
-
-                /* ---------- Train name ---------- */
-
-                Text(
-                    text = pnr.trainName,
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = scheme.onPrimaryContainer
                 )
-
-                /* ---------- PNR number and copy ---------- */
-
-                if (stacked) {
-                    PnrNumberBubble(
-                        pnrNumber = pnr.pnrNumber,
-                        emphasized = true
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        DetailsCopyButton(
-                            pnr = pnr,
-                            backgrounds = listOf(accentStops)
-                        )
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier.weight(1f),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            PnrNumberBubble(
-                                pnrNumber = pnr.pnrNumber,
-                                emphasized = true
-                            )
-                        }
-
-                        Spacer(Modifier.width(8.dp))
-
-                        DetailsCopyButton(
-                            pnr = pnr,
-                            backgrounds = listOf(accentStops)
-                        )
-                    }
-                }
-
-                HorizontalDivider(
-                    color = scheme.onPrimaryContainer.copy(alpha = 0.20f)
-                )
-
-                /* ---------- Journey timeline ---------- */
-
-                JourneyTimeline(
-                    fromStation = pnr.fromStation,
-                    toStation = pnr.toStation,
-                    journeyDate = pnr.journeyDate,
-                    departureTime = pnr.details.departureTime,
-                    arrivalDate = pnr.details.arrivalDate,
-                    arrivalTime = pnr.details.arrivalTime,
-                    duration = pnr.details.duration
-                )
-
-                /* ---------- Refresh progress ---------- */
-
-                if (isRefreshing) {
-                    LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .semantics {
-                                contentDescription = "PNR operation in progress"
-                                liveRegion = LiveRegionMode.Polite
-                            }
-                    )
-                }
             }
         }
     }
 }
 
 @Composable
-private fun TrainNumberTag(
-    trainNumber: String
-) {
+private fun TrainNumberTag(trainNumber: String) {
     val scheme = MaterialTheme.colorScheme
 
     Surface(
@@ -522,7 +448,8 @@ private fun TrainSummaryActions(
     isBusy: Boolean,
     backgrounds: List<List<Color>>,
     onRefresh: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onArchive: (() -> Unit)?
 ) {
     Row(
         horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -537,6 +464,17 @@ private fun TrainSummaryActions(
             backgrounds = backgrounds,
             onClick = onRefresh
         )
+
+        if (onArchive != null) {
+            TrainActionIcon(
+                icon = R.drawable.ic_pnr_archive,
+                description =
+                    "Archive saved PNR ending in ${pnr.pnrNumber.takeLast(4)}",
+                enabled = !isBusy,
+                backgrounds = backgrounds,
+                onClick = onArchive
+            )
+        }
 
         TrainActionIcon(
             icon = R.drawable.ic_pnr_delete,
@@ -560,24 +498,19 @@ private fun DetailsCopyButton(
 
     IconButton(
         onClick = {
-            copyPnrToClipboard(
-                context,
-                pnr.pnrNumber
-            )
+            copyPnrToClipboard(context, pnr.pnrNumber)
         },
         modifier = Modifier.size(48.dp)
     ) {
         Icon(
-            painter = painterResource(
-                R.drawable.ic_pnr_copy
-            ),
+            painter = painterResource(R.drawable.ic_pnr_copy),
             contentDescription =
                 "Copy PNR ending in ${pnr.pnrNumber.takeLast(4)}",
             tint = pnrControlColor(
                 scheme.onPrimaryContainer,
                 backgrounds
             ),
-            modifier = Modifier.size(21.dp)
+            modifier = Modifier.size(20.dp)
         )
     }
 }
@@ -594,7 +527,6 @@ private fun TrainActionIcon(
 ) {
     val scheme = MaterialTheme.colorScheme
 
-    // Preserve the original circular button background.
     Surface(
         shape = CircleShape,
         color = scheme.onPrimaryContainer.copy(alpha = 0.10f)
@@ -602,19 +534,17 @@ private fun TrainActionIcon(
         IconButton(
             onClick = onClick,
             enabled = enabled,
-            modifier = Modifier
-                .size(48.dp)
-                .semantics {
-                    contentDescription = description
+            modifier = Modifier.size(48.dp).semantics {
+                contentDescription = description
 
-                    if (!enabled) {
-                        stateDescription = "PNR operation in progress"
-                    }
+                if (!enabled) {
+                    stateDescription = "PNR operation in progress"
                 }
+            }
         ) {
             if (loading) {
                 CircularProgressIndicator(
-                    modifier = Modifier.size(19.dp),
+                    modifier = Modifier.size(24.dp),
                     strokeWidth = 2.dp,
                     color = pnrControlColor(
                         scheme.onPrimaryContainer,
@@ -637,18 +567,12 @@ private fun TrainActionIcon(
                             backgrounds
                         )
                     },
-                    modifier = Modifier.size(21.dp)
+                    modifier = Modifier.size(24.dp)
                 )
             }
         }
     }
 }
-
-/* =========================================================
-   BOOKING RED / CURRENT GREEN
-
-   Retain the existing hues with contrast-corrected text.
-========================================================= */
 
 @Composable
 private fun statusBadgeColors(
@@ -656,7 +580,6 @@ private fun statusBadgeColors(
 ): PnrBadgeColors {
     val scheme = MaterialTheme.colorScheme
     val settings = LocalPnrVisualSettings.current
-
     val dark = isDarkAppearance(
         settings.mode,
         isSystemInDarkTheme()
@@ -700,15 +623,10 @@ private fun PassengerListCard(
             containerColor = scheme.surfaceContainerLow,
             contentColor = scheme.onSurface
         ),
-        border = BorderStroke(
-            1.dp,
-            scheme.outlineVariant
-        )
+        border = BorderStroke(1.dp, scheme.outlineVariant)
     ) {
         BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(18.dp)
+            modifier = Modifier.fillMaxWidth().padding(18.dp)
         ) {
             val stacked =
                 maxWidth < 250.dp ||
@@ -773,9 +691,7 @@ private fun PassengerListCard(
                     }
                 }
 
-                HorizontalDivider(
-                    color = scheme.outlineVariant
-                )
+                HorizontalDivider(color = scheme.outlineVariant)
 
                 passengers.forEachIndexed { index, passenger ->
                     PassengerRow(
@@ -784,9 +700,7 @@ private fun PassengerListCard(
                     )
 
                     if (index != passengers.lastIndex) {
-                        HorizontalDivider(
-                            color = scheme.outlineVariant
-                        )
+                        HorizontalDivider(color = scheme.outlineVariant)
                     }
                 }
             }
@@ -805,9 +719,7 @@ private fun PassengerHeading() {
 }
 
 @Composable
-private fun PassengerCount(
-    count: Int
-) {
+private fun PassengerCount(count: Int) {
     Text(
         text = "$count total",
         style = MaterialTheme.typography.labelMedium,
@@ -815,10 +727,8 @@ private fun PassengerCount(
     )
 }
 
-/** Select the full Compose text-layout path for fixed-color text. */
-private val detailsTextLayoutCallback: (TextLayoutResult) -> Unit = {
-    // No text or layout data is retained.
-}
+// Retain the verified full Compose text-layout path.
+private val detailsTextLayoutCallback: (TextLayoutResult) -> Unit = {}
 
 @Composable
 private fun StatusLegend(
@@ -850,9 +760,7 @@ private fun PassengerRow(
     stacked: Boolean
 ) {
     val scheme = MaterialTheme.colorScheme
-
-    val (booking, current) =
-        passengerStatusPresentation(passenger)
+    val (booking, current) = passengerStatusPresentation(passenger)
 
     if (stacked) {
         Column(
@@ -862,19 +770,14 @@ private fun PassengerRow(
             PassengerIdentifier(passenger.index)
 
             if (booking != null) {
-                PassengerRoleLabel(
-                    current = false
-                )
-
+                PassengerRoleLabel(current = false)
                 PassengerBadge(
                     text = booking,
                     current = false
                 )
             }
 
-            PassengerRoleLabel(
-                current = true
-            )
+            PassengerRoleLabel(current = true)
 
             PassengerBadge(
                 text = current,
@@ -901,10 +804,7 @@ private fun PassengerRow(
                     PassengerBadge(
                         text = booking,
                         current = false,
-                        modifier = Modifier.weight(
-                            1f,
-                            fill = false
-                        )
+                        modifier = Modifier.weight(1f, fill = false)
                     )
 
                     SolidText(
@@ -929,9 +829,7 @@ private fun PassengerRow(
 }
 
 @Composable
-private fun PassengerIdentifier(
-    index: Int
-) {
+private fun PassengerIdentifier(index: Int) {
     val scheme = MaterialTheme.colorScheme
 
     Surface(
@@ -941,14 +839,8 @@ private fun PassengerIdentifier(
     ) {
         Box(
             modifier = Modifier
-                .sizeIn(
-                    minWidth = 39.dp,
-                    minHeight = 35.dp
-                )
-                .padding(
-                    horizontal = 6.dp,
-                    vertical = 5.dp
-                ),
+                .sizeIn(minWidth = 39.dp, minHeight = 35.dp)
+                .padding(horizontal = 6.dp, vertical = 5.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
@@ -965,16 +857,13 @@ private fun PassengerIdentifier(
 }
 
 @Composable
-private fun PassengerRoleLabel(
-    current: Boolean
-) {
+private fun PassengerRoleLabel(current: Boolean) {
     Text(
         text = if (current) {
             "Current status"
         } else {
             "Booking status"
         },
-        // The associated badge already announces its role and full value.
         modifier = Modifier.clearAndSetSemantics {},
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1011,10 +900,7 @@ private fun PassengerBadge(
                         "Booking status: $text"
                     }
                 }
-                .padding(
-                    horizontal = 9.dp,
-                    vertical = 7.dp
-                ),
+                .padding(horizontal = 9.dp, vertical = 7.dp),
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Bold,
             color = foreground,
@@ -1026,14 +912,8 @@ private fun PassengerBadge(
     }
 }
 
-/* =========================================================
-   JOURNEY CARD — ORIGINAL SOLID BACKGROUND
-========================================================= */
-
 @Composable
-private fun JourneyInformationCard(
-    pnr: PnrInfo
-) {
+private fun JourneyInformationCard(pnr: PnrInfo) {
     val scheme = MaterialTheme.colorScheme
     val details = pnr.details
 
@@ -1086,9 +966,7 @@ private fun JourneyInformationCard(
 
                 if (index != fields.lastIndex) {
                     HorizontalDivider(
-                        color = scheme.outlineVariant.copy(
-                            alpha = 0.5f
-                        )
+                        color = scheme.outlineVariant.copy(alpha = 0.5f)
                     )
                 }
             }
@@ -1096,17 +974,10 @@ private fun JourneyInformationCard(
     }
 }
 
-/* =========================================================
-   TICKET CARD — ORIGINAL DESIGN WITH RESPONSIVE FARE
-========================================================= */
-
 @Composable
-private fun TicketInformationCard(
-    pnr: PnrInfo
-) {
+private fun TicketInformationCard(pnr: PnrInfo) {
     val scheme = MaterialTheme.colorScheme
     val details = pnr.details
-
     val fare = farePresentation(details)
 
     val fields = listOf(
@@ -1136,9 +1007,7 @@ private fun TicketInformationCard(
             modifier = Modifier.padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Surface(
                     shape = RoundedCornerShape(13.dp),
                     color = scheme.primaryContainer,
@@ -1146,10 +1015,7 @@ private fun TicketInformationCard(
                 ) {
                     Box(
                         modifier = Modifier
-                            .sizeIn(
-                                minWidth = 49.dp,
-                                minHeight = 49.dp
-                            )
+                            .sizeIn(minWidth = 49.dp, minHeight = 49.dp)
                             .padding(8.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -1219,9 +1085,7 @@ private fun PrimaryFare(
         shape = RoundedCornerShape(16.dp)
     ) {
         BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp)
+            modifier = Modifier.fillMaxWidth().padding(16.dp)
         ) {
             val stacked =
                 maxWidth < 240.dp ||
@@ -1260,10 +1124,7 @@ private fun PrimaryFare(
 
                     Text(
                         text = amount,
-                        modifier = Modifier.weight(
-                            1.5f,
-                            fill = false
-                        ),
+                        modifier = Modifier.weight(1.5f, fill = false),
                         textAlign = TextAlign.End,
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
@@ -1275,14 +1136,8 @@ private fun PrimaryFare(
     }
 }
 
-/* =========================================================
-   LAST UPDATE — GRADIENT ACCENT SURFACE
-========================================================= */
-
 @Composable
-private fun LastUpdateCard(
-    lastCheckedAtMillis: Long
-) {
+private fun LastUpdateCard(lastCheckedAtMillis: Long) {
     val scheme = MaterialTheme.colorScheme
     val timeFormat = LocalPnrTimeFormat.current
 
@@ -1306,9 +1161,7 @@ private fun LastUpdateCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        painter = painterResource(
-                            R.drawable.ic_pnr_clock
-                        ),
+                        painter = painterResource(R.drawable.ic_pnr_clock),
                         contentDescription = null,
                         tint = scheme.onTertiaryContainer,
                         modifier = Modifier.size(24.dp)
@@ -1348,10 +1201,6 @@ private fun LastUpdateCard(
     }
 }
 
-/* =========================================================
-   SHARED DETAILS COMPONENTS
-========================================================= */
-
 @Composable
 private fun InformationHeader(
     icon: Int,
@@ -1362,9 +1211,7 @@ private fun InformationHeader(
 ) {
     val scheme = MaterialTheme.colorScheme
 
-    Row(
-        verticalAlignment = Alignment.CenterVertically
-    ) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
         Surface(
             color = container,
             contentColor = foreground,
@@ -1413,9 +1260,7 @@ private fun DetailRow(
     val valid = availableText(value) ?: return
     val scheme = MaterialTheme.colorScheme
 
-    BoxWithConstraints(
-        modifier = Modifier.fillMaxWidth()
-    ) {
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val stacked =
             maxWidth < 220.dp ||
                     LocalDensity.current.fontScale >= 1.3f
@@ -1474,7 +1319,8 @@ private fun DetailsPreview() {
             isRefreshing = false,
             onRefresh = {},
             onDelete = {},
-            onBack = {}
+            onBack = {},
+            onArchive = {}
         )
     }
 }

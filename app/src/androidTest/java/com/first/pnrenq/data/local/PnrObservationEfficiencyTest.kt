@@ -257,6 +257,18 @@ class PnrObservationEfficiencyTest {
         ): PnrWithPassengers? =
             error("Unexpected read")
 
+        override fun observeActive(): Flow<List<PnrWithPassengers>> =
+            error("Unexpected active-only observation")
+
+        override fun observeActiveByPnr(pnr: String): Flow<PnrWithPassengers?> =
+            error("Unexpected active-only observation")
+
+        override suspend fun getActiveByPnr(pnr: String): PnrWithPassengers? =
+            error("Unexpected read")
+
+        override suspend fun getLifecycle(pnr: String): PnrLifecycleEntity? =
+            error("Unexpected read")
+
         override suspend fun getCreatedAt(
             pnr: String
         ): Long? =
@@ -285,6 +297,9 @@ class PnrObservationEfficiencyTest {
         override suspend fun deleteByPnr(
             pnr: String
         ): Unit =
+            error("Unexpected write")
+
+        override suspend fun deleteActiveByPnr(pnr: String): Int =
             error("Unexpected write")
     }
 }

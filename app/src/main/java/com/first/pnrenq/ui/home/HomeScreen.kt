@@ -32,7 +32,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-
 import com.first.pnrenq.R
 import com.first.pnrenq.data.mock.MockPnrData
 import com.first.pnrenq.domain.model.PnrInfo
@@ -40,6 +39,8 @@ import com.first.pnrenq.domain.model.homeReservationText
 import com.first.pnrenq.ui.common.copyPnrToClipboard
 import com.first.pnrenq.ui.common.PnrFeedbackEffect
 import com.first.pnrenq.ui.common.PnrLoadWarning
+import com.first.pnrenq.ui.common.JourneyIndicator
+import com.first.pnrenq.ui.common.rememberJourneySections
 import com.first.pnrenq.ui.state.ScopedPnrFeedback
 import com.first.pnrenq.ui.common.StatusChip
 import com.first.pnrenq.ui.common.availableText
@@ -54,12 +55,7 @@ import com.first.pnrenq.ui.theme.PnrenqTheme
 import com.first.pnrenq.ui.theme.pnrAccentBrush
 import com.first.pnrenq.ui.theme.ThemeText as Text
 import com.first.pnrenq.ui.common.PnrNumberBubble
-
 import java.time.Clock
-
-/* =========================================================
-   HOME SCREEN
-========================================================= */
 
 @Composable
 fun HomeScreen(
@@ -77,24 +73,25 @@ fun HomeScreen(
     unreadablePnrs: List<String> = emptyList(),
     feedback: ScopedPnrFeedback? = null,
     onFeedbackShown: (String, Long) -> Unit = { _, _ -> },
-    clock: Clock = Clock.systemUTC()
+    clock: Clock = Clock.systemUTC(),
+    onArchivePnr: ((String) -> Unit)? = null
 ) {
     val scheme = MaterialTheme.colorScheme
-
-    val snackbarHostState = remember {
-        SnackbarHostState()
-    }
+    val snackbarHostState = remember { SnackbarHostState() }
 
     var pnrToDelete by rememberSaveable {
         mutableStateOf<String?>(null)
     }
 
-    // Both journey sections are expanded by default.
     var upcomingExpanded by rememberSaveable {
         mutableStateOf(true)
     }
 
     var pastExpanded by rememberSaveable {
+        mutableStateOf(true)
+    }
+
+    var ongoingExpanded by rememberSaveable {
         mutableStateOf(true)
     }
 
@@ -114,41 +111,37 @@ fun HomeScreen(
         }
     }
 
-    val (upcoming, past) = rememberJourneySections(
-        pnrs,
-        clock
-    )
+    val journeys = rememberJourneySections(pnrs, clock)
+    val sections = listOf(
+        HomeJourneySection("Ongoing journeys", journeys.ongoing, ongoingExpanded, ongoing = true) {
+            ongoingExpanded = !ongoingExpanded
+        },
+        HomeJourneySection("Upcoming journeys", journeys.upcoming, upcomingExpanded) {
+            upcomingExpanded = !upcomingExpanded
+        },
+        HomeJourneySection("Past journeys", journeys.past, pastExpanded, past = true) {
+            pastExpanded = !pastExpanded
+        }
+    ).filter { it.pnrs.isNotEmpty() }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = Color.Transparent,
         contentColor = scheme.onBackground,
-        topBar = {
-            HomeHeader()
-        },
+        topBar = { HomeHeader() },
         bottomBar = {
-            // Reserve the actual footer height rather than overlaying the list.
             HomeBottomBar(
                 showAdd = pnrs.isNotEmpty(),
                 onSettingsClick = onSettingsClick,
                 onAddClick = onAddClick
             )
         },
-        snackbarHost = {
-            SnackbarHost(snackbarHostState)
-        }
+        snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { padding ->
         when {
-
-            /* =====================================
-               INITIAL LOADING
-            ===================================== */
-
             isLoading && pnrs.isEmpty() -> {
                 Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(padding),
+                    modifier = Modifier.fillMaxSize().padding(padding),
                     contentAlignment = Alignment.Center
                 ) {
                     CircularProgressIndicator(
@@ -159,10 +152,6 @@ fun HomeScreen(
                 }
             }
 
-            /* =====================================
-               ERROR STATE
-            ===================================== */
-
             loadError != null && pnrs.isEmpty() -> {
                 HomeErrorState(
                     message = loadError,
@@ -170,34 +159,20 @@ fun HomeScreen(
                     onRecover = onAddClick.takeIf {
                         unreadablePnrs.isNotEmpty()
                     },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(padding)
+                    modifier = Modifier.fillMaxSize().padding(padding)
                 )
             }
-
-            /* =====================================
-               EMPTY STATE
-            ===================================== */
 
             pnrs.isEmpty() -> {
                 HomeEmptyState(
                     onAddClick = onAddClick,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(padding)
+                    modifier = Modifier.fillMaxSize().padding(padding)
                 )
             }
 
-            /* =====================================
-               SAVED JOURNEYS
-            ===================================== */
-
             else -> {
                 LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(padding),
+                    modifier = Modifier.fillMaxSize().padding(padding),
                     contentPadding = PaddingValues(
                         start = 16.dp,
                         end = 16.dp,
@@ -208,113 +183,68 @@ fun HomeScreen(
                 ) {
                     if (loadError != null) {
                         item(key = "load_warning") {
-                            PnrLoadWarning(
-                                loadError,
-                                isLoading,
-                                onRetry
-                            )
+                            PnrLoadWarning(loadError, isLoading, onRetry)
                         }
                     }
 
-                    /* =============================
-                       UPCOMING JOURNEYS
-                    ============================= */
-
-                    if (upcoming.isNotEmpty()) {
-                        item(key = "upcoming_title") {
-                            SectionHeading(
-                                title = "Upcoming journeys",
-                                count = upcoming.size,
-                                expanded = upcomingExpanded,
-                                onToggle = {
-                                    upcomingExpanded = !upcomingExpanded
-                                }
-                            )
-                        }
-
-                        if (upcomingExpanded) {
-                            items(
-                                items = upcoming,
-                                key = { it.pnrNumber }
-                            ) { pnr ->
-                                HomePnrCard(
-                                    pnr = pnr,
-                                    isDeleting = pnr.pnrNumber in deletingPnrs,
-                                    isBusy = pnr.pnrNumber in busyPnrs,
-                                    onClick = {
-                                        onPnrClick(pnr.pnrNumber)
-                                    },
-                                    onDeleteClick = {
-                                        pnrToDelete = pnr.pnrNumber
-                                    }
-                                )
-                            }
-                        }
-                    }
-
-                    /* =============================
-                       PAST JOURNEYS
-                    ============================= */
-
-                    if (past.isNotEmpty()) {
-                        item(key = "past_title") {
-                            if (upcoming.isNotEmpty()) {
+                    sections.forEachIndexed { index, section ->
+                        item(key = section.title) {
+                            if (index > 0) {
                                 Spacer(Modifier.height(8.dp))
                             }
 
                             SectionHeading(
-                                title = "Past journeys",
-                                count = past.size,
-                                expanded = pastExpanded,
-                                onToggle = {
-                                    pastExpanded = !pastExpanded
-                                }
+                                title = section.title,
+                                count = section.pnrs.size,
+                                expanded = section.expanded,
+                                onToggle = section.onToggle
                             )
                         }
 
-                        if (pastExpanded) {
+                        if (section.expanded) {
                             items(
-                                items = past,
+                                items = section.pnrs,
                                 key = { it.pnrNumber }
                             ) { pnr ->
                                 HomePnrCard(
                                     pnr = pnr,
+                                    ongoing = section.ongoing,
+                                    past = section.past,
                                     isDeleting = pnr.pnrNumber in deletingPnrs,
                                     isBusy = pnr.pnrNumber in busyPnrs,
-                                    onClick = {
-                                        onPnrClick(pnr.pnrNumber)
-                                    },
+                                    onClick = { onPnrClick(pnr.pnrNumber) },
                                     onDeleteClick = {
                                         pnrToDelete = pnr.pnrNumber
+                                    },
+                                    onArchiveClick = onArchivePnr?.takeUnless { section.past }?.let { archive ->
+                                        { archive(pnr.pnrNumber) }
                                     }
                                 )
                             }
                         }
                     }
+
                 }
             }
         }
     }
 
-    /* =================================================
-       DELETE CONFIRMATION
-    ================================================= */
-
     pnrToDelete?.let { selectedPnr ->
         val busy =
-            selectedPnr in busyPnrs || selectedPnr in deletingPnrs
+            selectedPnr in busyPnrs ||
+                    selectedPnr in deletingPnrs ||
+                    pnrs.none { it.pnrNumber == selectedPnr }
 
         AlertDialog(
-            onDismissRequest = {
-                pnrToDelete = null
-            },
+            onDismissRequest = { pnrToDelete = null },
             title = {
                 Text("Remove saved PNR?")
             },
             text = {
                 Text(
-                    text = "PNR $selectedPnr and its saved journey " +
-                            "details will be removed from this device."
+                    text = "Move the saved reservation ending in " +
+                            "${selectedPnr.takeLast(4)} to the Bin? " +
+                            "You can recover it from Settings before permanent deletion."
                 )
             },
             confirmButton = {
@@ -322,7 +252,6 @@ fun HomeScreen(
                     enabled = !busy,
                     onClick = {
                         pnrToDelete = null
-
                         if (!busy) {
                             onDeletePnr(selectedPnr)
                         }
@@ -339,21 +268,13 @@ fun HomeScreen(
                 }
             },
             dismissButton = {
-                TextButton(
-                    onClick = {
-                        pnrToDelete = null
-                    }
-                ) {
+                TextButton(onClick = { pnrToDelete = null }) {
                     Text("Cancel")
                 }
             }
         )
     }
 }
-
-/* =========================================================
-   HOME HEADER — THEME-MATCHING ACCENT
-========================================================= */
 
 @Composable
 private fun HomeHeader() {
@@ -386,10 +307,7 @@ private fun HomeHeader() {
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
-                    .padding(
-                        horizontal = 14.dp,
-                        vertical = 4.dp
-                    ),
+                    .padding(horizontal = 14.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.Center
             ) {
                 Text(
@@ -412,12 +330,6 @@ private fun HomeHeader() {
     }
 }
 
-/* =========================================================
-   BOTTOM BUTTONS
-
-   The Scaffold reserves this row's actual measured height.
-========================================================= */
-
 @Composable
 private fun HomeBottomBar(
     showAdd: Boolean,
@@ -436,10 +348,7 @@ private fun HomeBottomBar(
             ),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        HomeSettingsButton(
-            onClick = onSettingsClick
-        )
-
+        HomeSettingsButton(onClick = onSettingsClick)
         Spacer(Modifier.width(8.dp))
 
         Box(
@@ -447,22 +356,14 @@ private fun HomeBottomBar(
             contentAlignment = Alignment.CenterEnd
         ) {
             if (showAdd) {
-                HomeAddPnrButton(
-                    onClick = onAddClick
-                )
+                HomeAddPnrButton(onClick = onAddClick)
             }
         }
     }
 }
 
-/* =========================================================
-   BOTTOM-LEFT SETTINGS BUTTON
-========================================================= */
-
 @Composable
-private fun HomeSettingsButton(
-    onClick: () -> Unit
-) {
+private fun HomeSettingsButton(onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
 
     PnrAccentSurface(
@@ -480,9 +381,7 @@ private fun HomeSettingsButton(
             modifier = Modifier.fillMaxSize()
         ) {
             Icon(
-                painter = painterResource(
-                    R.drawable.ic_pnr_settings
-                ),
+                painter = painterResource(R.drawable.ic_pnr_settings),
                 contentDescription = "Settings",
                 tint = scheme.onSecondaryContainer,
                 modifier = Modifier.size(21.dp)
@@ -491,19 +390,8 @@ private fun HomeSettingsButton(
     }
 }
 
-/* =========================================================
-   FIXED ADD PNR BUTTON
-   One rounded surface.
-   One gradient layer.
-   One clickable area.
-   No nested ExtendedFloatingActionButton.
-   No rectangular gradient inside another button.
-========================================================= */
-
 @Composable
-private fun HomeAddPnrButton(
-    onClick: () -> Unit
-) {
+private fun HomeAddPnrButton(onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(16.dp)
 
@@ -515,27 +403,16 @@ private fun HomeAddPnrButton(
 
     Row(
         modifier = Modifier
-            // Preserve the original minimum FAB height.
             .heightIn(min = 56.dp)
-            // Clip the entire button to one shape.
             .clip(shape)
             .background(backgroundBrush)
-            .clickable(
-                role = Role.Button,
-                onClick = onClick
-            )
-            // Allow the button to grow with enlarged text.
-            .padding(
-                horizontal = 20.dp,
-                vertical = 8.dp
-            ),
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
-            painter = painterResource(
-                R.drawable.ic_pnr_add
-            ),
+            painter = painterResource(R.drawable.ic_pnr_add),
             contentDescription = null,
             tint = scheme.onPrimaryContainer,
             modifier = Modifier.size(20.dp)
@@ -549,10 +426,6 @@ private fun HomeAddPnrButton(
         )
     }
 }
-
-/* =========================================================
-   SECTION HEADING
-========================================================= */
 
 @Composable
 private fun SectionHeading(
@@ -599,16 +472,10 @@ private fun SectionHeading(
                         "Collapsed"
                     }
                 }
-                .padding(
-                    horizontal = 16.dp,
-                    vertical = 14.dp
-                ),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-
-            /* ---------- Section title ---------- */
-
             Text(
                 text = title,
                 modifier = Modifier.weight(1f),
@@ -616,8 +483,6 @@ private fun SectionHeading(
                 fontWeight = FontWeight.Bold,
                 color = scheme.onSurface
             )
-
-            /* ---------- Journey count bubble ---------- */
 
             Surface(
                 shape = RoundedCornerShape(50),
@@ -638,8 +503,6 @@ private fun SectionHeading(
                 )
             }
 
-            /* ---------- Expand / collapse arrow ---------- */
-
             Text(
                 modifier = Modifier.clearAndSetSemantics {},
                 text = if (expanded) "▴" else "▾",
@@ -651,30 +514,32 @@ private fun SectionHeading(
     }
 }
 
-/* =========================================================
-   SAVED PNR CARD — SOLID BACKGROUND
-========================================================= */
+private data class HomeJourneySection(
+    val title: String,
+    val pnrs: List<PnrInfo>,
+    val expanded: Boolean,
+    val ongoing: Boolean = false,
+    val past: Boolean = false,
+    val onToggle: () -> Unit
+)
 
 @Composable
 private fun HomePnrCard(
     pnr: PnrInfo,
+    ongoing: Boolean,
+    past: Boolean,
     isDeleting: Boolean,
     isBusy: Boolean,
     onClick: () -> Unit,
-    onDeleteClick: () -> Unit
+    onDeleteClick: () -> Unit,
+    onArchiveClick: (() -> Unit)?
 ) {
     val scheme = MaterialTheme.colorScheme
     val timeFormat = LocalPnrTimeFormat.current
 
     val departure = listOfNotNull(
-        formatJourneyDate(
-            pnr.journeyDate,
-            compact = true
-        ),
-        formatClockTime(
-            pnr.details.departureTime,
-            timeFormat
-        )
+        formatJourneyDate(pnr.journeyDate, compact = true),
+        formatClockTime(pnr.details.departureTime, timeFormat)
     ).joinToString(" · ")
 
     val arrivalDate = formatArrivalDate(
@@ -684,10 +549,7 @@ private fun HomePnrCard(
 
     val arrival = listOfNotNull(
         arrivalDate,
-        formatClockTime(
-            pnr.details.arrivalTime,
-            timeFormat
-        )
+        formatClockTime(pnr.details.arrivalTime, timeFormat)
     ).joinToString(" · ")
 
     val trainTitle = listOfNotNull(
@@ -704,24 +566,14 @@ private fun HomePnrCard(
             containerColor = scheme.surfaceContainerLow,
             contentColor = scheme.onSurface
         ),
-        border = BorderStroke(
-            1.dp,
-            scheme.outlineVariant
-        )
+        border = BorderStroke(1.dp, scheme.outlineVariant)
     ) {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(
-                    horizontal = 14.dp,
-                    vertical = 12.dp
-                )
+                .padding(horizontal = 14.dp, vertical = 12.dp)
         ) {
-            val largeFont =
-                LocalDensity.current.fontScale >= 1.3f
-
-            val stacked =
-                maxWidth < 260.dp || largeFont
+            val largeFont = LocalDensity.current.fontScale >= 1.3f
 
             val stackedSummary =
                 maxWidth < 300.dp || largeFont
@@ -730,102 +582,55 @@ private fun HomePnrCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(9.dp)
             ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    HomeTrainTitle(
+                        title = trainTitle,
+                        ongoing = ongoing,
+                        past = past,
+                        modifier = Modifier.weight(1f)
+                    )
 
-                /* ---------- Train name and actions ---------- */
-
-                if (stacked) {
-                    HomeTrainTitle(trainTitle)
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        HomeCardActions(
-                            pnr = pnr,
-                            isDeleting = isDeleting,
-                            isBusy = isBusy,
-                            onDeleteClick = onDeleteClick
-                        )
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        HomeTrainTitle(
-                            title = trainTitle,
-                            modifier = Modifier.weight(1f)
-                        )
-
-                        HomeCardActions(
-                            pnr = pnr,
-                            isDeleting = isDeleting,
-                            isBusy = isBusy,
-                            onDeleteClick = onDeleteClick
-                        )
-                    }
+                    HomeCardActions(
+                        pnr = pnr,
+                        isDeleting = isDeleting,
+                        isBusy = isBusy,
+                        onDeleteClick = onDeleteClick,
+                        onArchiveClick = onArchiveClick
+                    )
                 }
 
-                /* ---------- Journey information ---------- */
-
-                if (stacked) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        StationLabel(
-                            code = pnr.fromStation,
-                            dateAndTime = departure,
-                            alignEnd = false
-                        )
-
-                        Text(
-                            text = "↓",
-                            modifier = Modifier.clearAndSetSemantics {},
-                            style = MaterialTheme.typography.titleLarge,
-                            color = scheme.primary
-                        )
-
-                        StationLabel(
-                            code = pnr.toStation,
-                            dateAndTime = arrival,
-                            alignEnd = false
-                        )
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        StationLabel(
-                            code = pnr.fromStation,
-                            dateAndTime = departure,
-                            alignEnd = false,
-                            modifier = Modifier.weight(1f)
-                        )
-
-                        Text(
-                            text = "→",
-                            modifier = Modifier
-                                .clearAndSetSemantics {}
-                                .padding(horizontal = 9.dp),
-                            style = MaterialTheme.typography.titleLarge,
-                            color = scheme.primary
-                        )
-
-                        StationLabel(
-                            code = pnr.toStation,
-                            dateAndTime = arrival,
-                            alignEnd = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-
-                HorizontalDivider(
-                    color = scheme.outlineVariant
+                Text(
+                    text = "${pnr.fromStation} → ${pnr.toStation}",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = scheme.onSurface
                 )
 
-                /* ---------- PNR and current status ---------- */
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = departure,
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant
+                    )
+                    if (arrival.isNotBlank()) {
+                        Text(
+                            text = arrival,
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodySmall,
+                            textAlign = TextAlign.End,
+                            color = scheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = scheme.outlineVariant)
 
                 val status = homeReservationText(pnr)
 
@@ -864,75 +669,98 @@ private fun HomePnrCard(
 @Composable
 private fun HomeTrainTitle(
     title: String,
+    ongoing: Boolean,
+    past: Boolean,
     modifier: Modifier = Modifier
 ) {
-    Text(
-        text = title,
+    Row(
         modifier = modifier,
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.Bold,
-        color = MaterialTheme.colorScheme.onSurface
-    )
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (ongoing || past) {
+            JourneyIndicator(past = past)
+        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+    }
 }
 
-/** Existing action behavior and masked accessibility labels. */
 @Composable
 private fun HomeCardActions(
     pnr: PnrInfo,
     isDeleting: Boolean,
     isBusy: Boolean,
-    onDeleteClick: () -> Unit
+    onDeleteClick: () -> Unit,
+    onArchiveClick: (() -> Unit)?
 ) {
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val background = scheme.surfaceContainerLow
 
-    Row(
-        verticalAlignment = Alignment.CenterVertically
-    ) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
         IconButton(
             onClick = {
-                copyPnrToClipboard(
-                    context,
-                    pnr.pnrNumber
-                )
+                copyPnrToClipboard(context, pnr.pnrNumber)
             },
             enabled = !isDeleting,
             modifier = Modifier.size(48.dp)
         ) {
             Icon(
-                painter = painterResource(
-                    R.drawable.ic_pnr_copy
-                ),
+                painter = painterResource(R.drawable.ic_pnr_copy),
                 contentDescription =
                     "Copy PNR ending in ${pnr.pnrNumber.takeLast(4)}",
                 tint = if (isDeleting) {
                     scheme.onSurface.copy(alpha = 0.38f)
                 } else {
-                    pnrControlColor(
-                        scheme.primary,
-                        background
-                    )
+                    pnrControlColor(scheme.primary, background)
                 },
-                modifier = Modifier.size(19.dp)
+                modifier = Modifier.size(24.dp)
             )
+        }
+
+        if (onArchiveClick != null) {
+            IconButton(
+                onClick = onArchiveClick,
+                enabled = !isDeleting && !isBusy,
+                modifier = Modifier.size(48.dp).semantics {
+                    contentDescription =
+                        "Archive saved PNR ending in ${pnr.pnrNumber.takeLast(4)}"
+
+                    if (isDeleting || isBusy) {
+                        stateDescription = "PNR operation in progress"
+                    }
+                }
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_pnr_archive),
+                    contentDescription = null,
+                    tint = if (isDeleting || isBusy) {
+                        scheme.onSurface.copy(alpha = 0.38f)
+                    } else {
+                        pnrControlColor(scheme.primary, background)
+                    },
+                    modifier = Modifier.size(24.dp)
+                )
+            }
         }
 
         IconButton(
             onClick = onDeleteClick,
             enabled = !isDeleting && !isBusy,
-            modifier = Modifier
-                .size(48.dp)
-                .semantics {
-                    contentDescription =
-                        "Delete saved PNR ending in ${pnr.pnrNumber.takeLast(4)}"
+            modifier = Modifier.size(48.dp).semantics {
+                contentDescription =
+                    "Delete saved PNR ending in ${pnr.pnrNumber.takeLast(4)}"
 
-                    if (isDeleting) {
-                        stateDescription = "Removing saved PNR"
-                    } else if (isBusy) {
-                        stateDescription = "PNR operation in progress"
-                    }
+                if (isDeleting) {
+                    stateDescription = "Removing saved PNR"
+                } else if (isBusy) {
+                    stateDescription = "PNR operation in progress"
                 }
+            }
         ) {
             if (isDeleting) {
                 CircularProgressIndicator(
@@ -941,19 +769,14 @@ private fun HomeCardActions(
                 )
             } else {
                 Icon(
-                    painter = painterResource(
-                        R.drawable.ic_pnr_delete
-                    ),
+                    painter = painterResource(R.drawable.ic_pnr_delete),
                     contentDescription = null,
                     tint = if (isBusy) {
                         scheme.onSurface.copy(alpha = 0.38f)
                     } else {
-                        pnrControlColor(
-                            scheme.error,
-                            background
-                        )
+                        pnrControlColor(scheme.error, background)
                     },
-                    modifier = Modifier.size(19.dp)
+                    modifier = Modifier.size(24.dp)
                 )
             }
         }
@@ -973,17 +796,11 @@ private fun HomePnrSummary(
         horizontalAlignment = Alignment.Start,
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        // Retain the verified responsive PNR bubble.
-        PnrNumberBubble(
-            pnrNumber = pnr.pnrNumber
-        )
+        PnrNumberBubble(pnrNumber = pnr.pnrNumber)
 
         Text(
             text = "Checked ${
-                formatLastChecked(
-                    pnr.lastCheckedAtMillis,
-                    timeFormat
-                )
+                formatLastChecked(pnr.lastCheckedAtMillis, timeFormat)
             }",
             modifier = Modifier.padding(start = 4.dp),
             style = MaterialTheme.typography.labelSmall,
@@ -991,59 +808,6 @@ private fun HomePnrSummary(
         )
     }
 }
-
-/* =========================================================
-   STATION LABEL
-========================================================= */
-
-@Composable
-private fun StationLabel(
-    code: String,
-    dateAndTime: String,
-    alignEnd: Boolean,
-    modifier: Modifier = Modifier
-) {
-    val scheme = MaterialTheme.colorScheme
-
-    Column(
-        modifier = modifier,
-        horizontalAlignment = if (alignEnd) {
-            Alignment.End
-        } else {
-            Alignment.Start
-        },
-        verticalArrangement = Arrangement.spacedBy(3.dp)
-    ) {
-        Text(
-            text = code,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            color = scheme.onSurface,
-            textAlign = if (alignEnd) {
-                TextAlign.End
-            } else {
-                TextAlign.Start
-            }
-        )
-
-        if (dateAndTime.isNotBlank()) {
-            Text(
-                text = dateAndTime,
-                style = MaterialTheme.typography.bodySmall,
-                color = scheme.onSurfaceVariant,
-                textAlign = if (alignEnd) {
-                    TextAlign.End
-                } else {
-                    TextAlign.Start
-                }
-            )
-        }
-    }
-}
-
-/* =========================================================
-   EMPTY STATE
-========================================================= */
 
 @Composable
 private fun HomeEmptyState(
@@ -1084,9 +848,7 @@ private fun HomeEmptyState(
             modifier = Modifier.fillMaxWidth()
         ) {
             Icon(
-                painter = painterResource(
-                    R.drawable.ic_pnr_add
-                ),
+                painter = painterResource(R.drawable.ic_pnr_add),
                 contentDescription = null,
                 modifier = Modifier.size(20.dp)
             )
@@ -1097,10 +859,6 @@ private fun HomeEmptyState(
         }
     }
 }
-
-/* =========================================================
-   ERROR STATE
-========================================================= */
 
 @Composable
 private fun HomeErrorState(
@@ -1153,10 +911,6 @@ private fun HomeErrorState(
     }
 }
 
-/* =========================================================
-   PREVIEW
-========================================================= */
-
 @Preview(showBackground = true)
 @Composable
 private fun HomeScreenPreview() {
@@ -1164,7 +918,8 @@ private fun HomeScreenPreview() {
         HomeScreen(
             pnrs = MockPnrData.sample(),
             onAddClick = {},
-            onPnrClick = {}
+            onPnrClick = {},
+            onArchivePnr = {}
         )
     }
 }

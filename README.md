@@ -47,7 +47,7 @@ Live PNR information is retrieved through a separately configured HTTPS backend.
 - Remove individual saved reservations.
 - Copy PNR numbers using sensitive clipboard marking.
 - Display the last successful check timestamp.
-- Organize saved journeys into Upcoming and Past sections.
+- Organize saved journeys into Ongoing, Upcoming, and Past sections. A green indicator marks ongoing journeys based on the saved railway schedule in IST.
 - Automatically update journey classification while the Home screen is active.
 
 Automatic background network refresh is intentionally not performed.
@@ -220,7 +220,7 @@ Resetting appearance preferences does not delete saved reservations.
 ### Home
 
 - PNR EXPERT header.
-- Upcoming and Past journey sections.
+- Ongoing, Upcoming, and Past journey sections.
 - Saved reservation cards.
 - Reservation status summaries.
 - Last successful check information.

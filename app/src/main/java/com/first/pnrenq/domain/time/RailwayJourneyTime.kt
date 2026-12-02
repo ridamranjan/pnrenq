@@ -1,6 +1,8 @@
 package com.first.pnrenq.domain.time
 
 import com.first.pnrenq.domain.model.PnrInfo
+import com.first.pnrenq.domain.model.StatusCategory
+import com.first.pnrenq.domain.model.statusCategoryOf
 import java.time.DateTimeException
 import java.time.Duration
 import java.time.Instant
@@ -90,7 +92,8 @@ internal fun parseRailwayDate(
 
 internal data class JourneySections(
     val upcoming: List<PnrInfo>,
-    val past: List<PnrInfo>
+    val past: List<PnrInfo>,
+    val ongoing: List<PnrInfo> = emptyList()
 )
 
 /** Parse and sort once per saved-record snapshot; classify against a supplied instant. */
@@ -100,12 +103,17 @@ internal class RailwayJourneySchedule(
     private data class Entry(
         val pnr: PnrInfo,
         val departure: LocalTime?,
-        val cutoff: Instant?
+        val startOrCutoff: Instant?,
+        val arrival: Instant?
     ) {
+        fun isUpcoming(now: Instant): Boolean =
+            startOrCutoff == null || now.isBefore(startOrCutoff)
+
+        fun isOngoing(now: Instant): Boolean =
+            arrival != null && !isUpcoming(now) && now.isBefore(arrival)
+
         fun isPast(now: Instant): Boolean =
-            cutoff?.let {
-                !now.isBefore(it)
-            } ?: false
+            !isUpcoming(now) && (arrival == null || !now.isBefore(arrival))
     }
 
     private val entries = pnrs.map { pnr ->
@@ -131,10 +139,25 @@ internal class RailwayJourneySchedule(
                     .toInstant()
         }
 
+        val arrivalDate = parseRailwayDate(pnr.details.arrivalDate)
+        val arrivalTime = parseRailwayClock(pnr.details.arrivalTime)
+        val arrival = if (
+            departure != null && cutoff != null && arrivalDate != null && arrivalTime != null &&
+            statusCategoryOf(pnr.currentStatus) != StatusCategory.CANCELLED
+        ) {
+            arrivalDate.atTime(arrivalTime)
+                .atZone(RAILWAY_ZONE)
+                .toInstant()
+                .takeIf { it.isAfter(cutoff) }
+        } else {
+            null
+        }
+
         Entry(
             pnr,
             departure,
-            cutoff
+            cutoff,
+            arrival
         )
     }
 
@@ -157,7 +180,7 @@ internal class RailwayJourneySchedule(
 
     // Equal cutoffs are one classification boundary, even for multiple journeys.
     private val boundaries = entries
-        .mapNotNull { it.cutoff }
+        .flatMap { listOfNotNull(it.startOrCutoff, it.arrival) }
         .distinct()
         .sorted()
 
@@ -183,7 +206,7 @@ internal class RailwayJourneySchedule(
         JourneySections(
             upcoming = buildList {
                 for (entry in upcomingOrder) {
-                    if (!entry.isPast(now)) {
+                    if (entry.isUpcoming(now)) {
                         add(entry.pnr)
                     }
                 }
@@ -192,6 +215,14 @@ internal class RailwayJourneySchedule(
             past = buildList {
                 for (entry in pastOrder) {
                     if (entry.isPast(now)) {
+                        add(entry.pnr)
+                    }
+                }
+            },
+
+            ongoing = buildList {
+                for (entry in pastOrder) {
+                    if (entry.isOngoing(now)) {
                         add(entry.pnr)
                     }
                 }

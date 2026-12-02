@@ -12,6 +12,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 
+import com.first.pnrenq.domain.model.ReservationCode
+import com.first.pnrenq.domain.model.parseReservation
 import com.first.pnrenq.domain.model.StatusCategory
 import com.first.pnrenq.domain.model.statusCategoryOf
 import com.first.pnrenq.ui.theme.LocalPnrTimeFormat
@@ -26,26 +28,16 @@ fun StatusChip(
 ) {
     val scheme = MaterialTheme.colorScheme
 
-    val colors = when (statusCategoryOf(status)) {
-        StatusCategory.CONFIRMED ->
-            scheme.primaryContainer to
-                    scheme.onPrimaryContainer
-
-        StatusCategory.RAC ->
-            scheme.tertiaryContainer to
-                    scheme.onTertiaryContainer
-
-        StatusCategory.WAITING ->
-            scheme.secondaryContainer to
-                    scheme.onSecondaryContainer
-
-        StatusCategory.CANCELLED ->
-            scheme.errorContainer to
-                    scheme.onErrorContainer
-
-        StatusCategory.UNKNOWN ->
-            scheme.surfaceVariant to
-                    scheme.onSurfaceVariant
+    val colors = if (parseReservation(status).code == ReservationCode.MIXED) {
+        scheme.inverseSurface to scheme.inverseOnSurface
+    } else {
+        when (statusCategoryOf(status)) {
+            StatusCategory.CONFIRMED -> scheme.primary to scheme.onPrimary
+            StatusCategory.RAC -> scheme.tertiary to scheme.onTertiary
+            StatusCategory.WAITING -> scheme.secondaryContainer to scheme.onSecondaryContainer
+            StatusCategory.CANCELLED -> scheme.errorContainer to scheme.onErrorContainer
+            StatusCategory.UNKNOWN -> scheme.surfaceVariant to scheme.onSurfaceVariant
+        }
     }
 
     Surface(
