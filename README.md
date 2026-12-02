@@ -25,7 +25,7 @@ Live PNR information is retrieved through a separately configured HTTPS backend.
 | Design system | Material 3 |
 | Architecture | Offline-first |
 | Local database | Room / SQLite |
-| Database schema version | 2 |
+| Database schema version | 3 |
 | Minimum Android SDK | 26 |
 | Target SDK | 37 |
 | Compile SDK | 37 |
@@ -44,15 +44,25 @@ Live PNR information is retrieved through a separately configured HTTPS backend.
 - View saved reservations without internet access.
 - Refresh reservation information manually.
 - Preserve existing saved information when a refresh fails.
-- Remove individual saved reservations.
+- Archive active ongoing or upcoming journeys offline.
+- Move saved reservations to the Bin and recover them before permanent deletion.
 - Copy PNR numbers using sensitive clipboard marking.
 - Display the last successful check timestamp.
-- Organize saved journeys into Ongoing, Upcoming, and Past sections. A green indicator marks ongoing journeys based on the saved railway schedule in IST.
+- Organize saved journeys into Ongoing, Upcoming, and Past sections using the saved railway schedule in IST. Green dots mark ongoing journeys and red dots mark past journeys.
 - Automatically update journey classification while the Home screen is active.
 
 Automatic background network refresh is intentionally not performed.
 
 Opening an existing saved reservation does not automatically consume a live lookup.
+
+### Archive and Bin
+
+Open **Settings** and select **Archive** or **Bin** to manage stored reservations offline.
+
+- Use **Archive** on an ongoing or upcoming journey in Home or Details to remove it from the active list. In Archive, Recover returns it to the active list. The Delete icon moves it to the Bin after confirmation.
+- **Delete** on Home or Details moves the saved reservation to the Bin after confirmation. Tapping Recover restores the reservation and opens Home immediately, including for reservations deleted from Archive.
+- Permanently delete one reservation from the Bin, or select **Delete all permanently** to empty it. Both actions require confirmation and apply only to reservations in the Bin.
+- Select **Change retention** in the Bin to set automatic cleanup. The default is 30 days, with options for 7, 15, 60, or 90 days, or **Never automatically delete**. Retention begins when an item enters the Bin. Eligible reservations are deleted while the app is open. Shortening retention requires confirmation and can make existing items immediately eligible for deletion.
 
 ### Journey Information
 
@@ -183,7 +193,7 @@ PNR EXPERT provides a persistent Material 3 appearance system.
 
 | Screen | Background pattern |
 |---|---|
-| Home | Vertical palette gradient |
+| Home, Archive, and Bin | Shared vertical palette gradient |
 | Details | Journey-focused vertical gradient |
 | Add PNR | Diagonal gradient |
 | Settings | Ambient corner glows |
@@ -222,9 +232,10 @@ Resetting appearance preferences does not delete saved reservations.
 - PNR EXPERT header.
 - Ongoing, Upcoming, and Past journey sections.
 - Saved reservation cards.
-- Reservation status summaries.
+- Color-coded reservation status summaries, including CNF, RAC, and Mixed.
+- Station pairs displayed as a single route with a right-pointing arrow.
 - Last successful check information.
-- Copy and delete actions.
+- Copy, Archive, and Delete alongside the train title. Past journeys have Copy and Delete.
 - Settings and Add PNR controls.
 - Loading, empty, error, and retry states.
 
@@ -239,9 +250,8 @@ Resetting appearance preferences does not delete saved reservations.
 
 ### Details
 
-- Train summary.
-- Copy, refresh, and delete actions.
-- Journey timeline.
+- Refresh, Archive, and Delete alongside the train number. Past journeys have Refresh and Delete in that row.
+- Copy beside the PNR, directly above the journey timeline.
 - Passenger Information.
 - Reservation Information.
 - Journey Information.
@@ -256,6 +266,7 @@ Resetting appearance preferences does not delete saved reservations.
 - Live appearance preview.
 - Current preferences.
 - Reset to Default.
+- Archive and Bin links.
 - Policies & Legal.
 - Report a Bug.
 - Source Code & Licenses.
@@ -312,7 +323,8 @@ PNR EXPERT uses a separation of presentation, domain, and data responsibilities.
 - Room database.
 - Transactional persistence.
 - Entity and domain mapping.
-- Saved-record observation.
+- Saved-record observation, including separate active, archived, and binned views.
+- Room migrations from schema version 1 to 2 and 2 to 3. Version 3 adds lifecycle metadata and preserves saved reservation and passenger records.
 - HTTPS network communication.
 - Strict backend-response parsing.
 
@@ -350,10 +362,10 @@ An internet connection is not required for this workflow.
 
 1. Start a manually requested lookup.
 2. Validate the returned response.
-3. Update the existing reservation if it is still saved.
+3. Update the existing reservation if it is still active.
 4. Preserve previous information if the refresh fails.
 
-Conditional refresh protection prevents a refresh operation from silently recreating a deleted reservation.
+A refresh that finishes after a reservation is archived, moved to the Bin, or permanently deleted leaves that change in place.
 
 ---
 
@@ -377,7 +389,7 @@ The application includes:
 - Reuse of unchanged database-record mappings.
 - Suppression of equivalent observable-state results.
 - Efficient reservation-status aggregation.
-- Reuse of journey classifications between departure boundaries.
+- Reuse of journey classifications between departure and arrival boundaries.
 - Shared strict railway date parsing.
 - Bounded PNR input sanitization.
 
@@ -503,7 +515,7 @@ PNR numbers and reservation information may reveal personal travel details.
 ### Local Storage
 
 - Successfully retrieved PNR information is stored in app-private Room storage.
-- Appearance settings are stored locally.
+- Appearance and Bin retention settings are stored locally.
 - Android application backup is disabled in the manifest.
 - Database and preference files are excluded by configured backup and device-transfer rules.
 - Actual backup behavior may vary by device and Android version.
@@ -530,9 +542,9 @@ This marking does not encrypt clipboard contents, prevent pasting, or guarantee 
 
 ### Deletion and Screen Visibility
 
-Deleting a saved reservation removes its local application record.
+Archive and Bin keep the original reservation and passenger information in app-private storage so it can be recovered. The retention period applies only to reservations in the Bin.
 
-It does not guarantee secure erasure or deletion of data held by the backend, external providers, or clipboard services.
+Permanent deletion and automatic Bin cleanup remove the local reservation and its passenger records. Secure erasure and deletion of copies held by the backend, external providers, or clipboard services are outside the scope of local deletion.
 
 Screenshots and screen sharing are not blocked by the application.
 
@@ -570,6 +582,7 @@ pnrenq/
 │   │   │   │       ├── navigation/
 │   │   │   │       ├── settings/
 │   │   │   │       ├── state/
+│   │   │   │       ├── storage/
 │   │   │   │       └── theme/
 │   │   │   ├── res/
 │   │   │   └── AndroidManifest.xml
@@ -599,19 +612,15 @@ Generated builds, local configuration, private backend files, and diagnostic rep
 
 ## Testing
 
-The accepted Android regression inventory contains 264 test methods.
+The current source contains the following JUnit test methods.
 
 | Test category | Methods |
 |---|---:|
-| JVM unit tests | 155 |
-| Android instrumentation tests | 109 |
-| Total | 264 |
+| JVM unit tests | 170 |
+| Android instrumentation tests | 136 |
+| Total | 306 |
 
-The original repository contained 47 test methods.
-
-The current inventory includes 217 additional regression methods covering application correctness, reliability, privacy, accessibility, and efficiency.
-
-The complete inventory was reconciled against the uploaded source and test execution reports. All 264 methods were subsequently reported successful under Gradle 9.9.2.
+The storage regressions cover Room migrations, Archive and Bin transitions, retention, permanent deletion, and recovery to Home. UI tests cover action alignment and readability at large text sizes. Run the commands below to verify the current checkout.
 
 ### JVM Tests
 
@@ -641,7 +650,7 @@ gradlew.bat :app:lintDebug :app:lintRelease
 gradlew.bat :app:assembleRelease
 ```
 
-Successful release compilation does not by itself establish release signing, optimized runtime correctness, or production security clearance.
+Install and test the signed release artifact separately to verify launch and runtime behavior.
 
 ---
 

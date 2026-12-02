@@ -97,7 +97,7 @@ fun PoliciesScreen(
                     )
 
                     Text(
-                        text = "Last updated: 27 November 2026",
+                        text = "Last updated: 2 December 2026",
                         style =
                             MaterialTheme.typography.labelSmall,
                         color = scheme.onPrimaryContainer
@@ -129,7 +129,7 @@ fun PoliciesScreen(
 
                     "The app also stores your selected " +
                             "appearance, color palette, " +
-                            "background style and time format."
+                            "background style, time format and Bin retention preference."
                 )
             )
 
@@ -171,14 +171,17 @@ fun PoliciesScreen(
             LegalSectionCard(
                 title = "4. Data Retention and Deletion",
                 paragraphs = listOf(
-                    "Saved journey records remain in the " +
-                            "app's local storage until you delete " +
-                            "them or the application's local " +
-                            "data is cleared.",
+                    "Archive keeps saved reservations and passenger details on your device. " +
+                            "The Delete action moves a saved reservation to the Bin, " +
+                            "where you can recover it to Home before permanent deletion.",
 
-                    "You can remove an individual saved PNR " +
-                            "using the Delete action. Clearing app " +
-                            "data also removes locally stored records.",
+                    "You can permanently delete one reservation or all reservations in the Bin. " +
+                            "The default Bin retention is 30 days from when an item enters the Bin. " +
+                            "You can change the period or turn off automatic deletion in the Bin. " +
+                            "Automatic cleanup runs while the app is open.",
+
+                    "Permanent deletion removes the local reservation and its passenger records. " +
+                            "Clearing the app's data removes its locally stored records and preferences.",
 
                     "The app disables automatic backup in its manifest " +
                             "and excludes its database and preferences from " +

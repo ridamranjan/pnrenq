@@ -41,7 +41,7 @@ The private backend implementation is not part of the public Android source repo
 | Gradle daemon JVM | 25 |
 | Java source compatibility | 11 |
 | Java target compatibility | 11 |
-| Room schema version | 2 |
+| Room schema version | 3 |
 
 The Gradle daemon uses the criteria defined in:
 
@@ -461,13 +461,13 @@ A complete current dependency vulnerability assessment remains outstanding.
 
 ## 9. Automated Regression Tests
 
-The accepted Android regression inventory contains:
+The current source contains the following JUnit test methods.
 
 | Category | Methods |
 |---|---:|
-| JVM unit tests | 155 |
-| Android instrumentation tests | 109 |
-| Total | 264 |
+| JVM unit tests | 170 |
+| Android instrumentation tests | 136 |
+| Total | 306 |
 
 ### JVM Unit Tests
 
@@ -475,9 +475,9 @@ The accepted Android regression inventory contains:
 gradlew.bat :app:testDebugUnitTest --stacktrace
 ```
 
-Expected accepted baseline:
+Expected for a complete JVM run.
 
-- 155 methods.
+- 170 methods.
 - Zero failures.
 - Zero skipped tests.
 
@@ -507,9 +507,9 @@ Some existing instrumentation tests intentionally publish synthetic clipboard co
 gradlew.bat :app:connectedDebugAndroidTest --stacktrace
 ```
 
-Expected accepted baseline:
+Expected for a complete instrumentation run on a supported device.
 
-- 109 unique methods.
+- 136 unique methods.
 - Zero failures.
 - Zero skipped tests.
 
@@ -568,16 +568,27 @@ Verify:
 - Saved reservations remain available after restarting the app.
 - Saved reservations remain available offline.
 - A failed refresh preserves the previous snapshot.
-- Deleting a reservation does not permit an older refresh to recreate it.
-- Individual saved reservations can be removed.
+- An in-flight refresh cannot revive a reservation after archiving or deletion.
+
+### Archive, Bin, and Retention
+
+Use disposable synthetic reservations for permanent deletion and retention checks.
+
+1. Archive an ongoing or upcoming journey from Home or Details. Confirm it leaves Home and appears under **Settings > Archive**. Recover it and confirm it returns to the active list.
+2. Delete one reservation from Home and move another from Archive to the Bin. Confirm both appear under **Settings > Bin**. Tap Recover on each. Each tap should open Home and restore the selected reservation there without a destination prompt.
+3. In the Bin, test the confirmation for permanent deletion of one item and **Delete all permanently**. Cancel once to verify the reservations remain, then confirm with disposable fixtures. Check that active and archived reservations remain available.
+4. Open **Change retention** in the Bin. On a fresh installation, verify the default is 30 days. Available options are 7, 15, 30, 60, and 90 days, plus **Never automatically delete**. Shortening retention should warn that already-eligible items can be deleted immediately.
+5. Use synthetic timestamps in automated tests to verify that an item becomes eligible at its retention boundary, measured from when it entered the Bin. Verify that automatic cleanup runs while the app is open and that **Never automatically delete** disables it.
 
 ### Journey and Reservation Information
 
 Verify:
 
-- Upcoming and Past journey grouping.
-- Railway time-zone interpretation.
-- Departure-boundary transitions.
+- Ongoing, Upcoming, and Past journey grouping in railway time (IST).
+- Departure and arrival transitions, green dots for ongoing journeys, and red dots for past journeys.
+- Archive availability for ongoing and upcoming journeys on Home and Details.
+- On Home, the route arrow, color-coded reservation status, and action alignment beside the train title.
+- On Details, Refresh, Archive, and Delete beside the train number when available, and Copy beside the PNR at both standard and large text sizes.
 - Journey date and time formatting.
 - Recognized passenger statuses.
 - Mixed and unknown reservation statuses.
@@ -632,6 +643,7 @@ Verify:
 - Both time formats.
 - Live preview and persistent preferences.
 - Reset to Default.
+- Home, Archive, and Bin sharing the selected background style and palette in light and dark modes.
 - Readability of text, status badges, and enabled controls.
 - Large font sizes and narrow layouts.
 - Long train and station names.
@@ -641,7 +653,7 @@ Verify:
 - Back navigation.
 - Policies & Legal navigation.
 
-Resetting appearance settings must not delete saved PNR records.
+Verify that resetting appearance preserves saved PNR records and the Bin retention setting.
 
 The application intentionally disables regular Navigation Compose screen transitions.
 
@@ -654,7 +666,7 @@ The application stores reservation records in app-private Room storage.
 Verify that:
 
 - The database schema remains compatible.
-- Existing version 1 to version 2 migration behavior is preserved.
+- Upgrading still applies the migration from version 1 to 2 and the migration from version 2 to 3. Version 3 adds the lifecycle table while preserving saved reservations and passenger rows. Existing reservations should start in the active list after migration.
 - Saved data survives normal application restarts.
 - Backup exclusions remain configured.
 - Copy PNR actions mark clipboard content as sensitive.
@@ -752,7 +764,7 @@ Never commit signing passwords, private keys, keystores, or private signing conf
 
 ### Release Runtime Verification
 
-Before public distribution, test the actual optimized and appropriately signed application on a test device.
+Before public distribution, test the signed release build you intend to distribute on a test device.
 
 Verify:
 
@@ -762,7 +774,7 @@ Verify:
 - Correct JSON response parsing.
 - Room persistence.
 - Offline access.
-- Refresh and deletion.
+- Refresh, archive, Bin recovery, and permanent deletion.
 - Process restart.
 - Appearance preferences.
 - Accessibility and contrast.
@@ -933,7 +945,11 @@ git branch --show-current
 git remote -v
 ```
 
-Confirm the intended branch and remote.
+Confirm the intended branch and remote. If the target branch requires a pull request, create a topic branch before committing.
+
+```cmd
+git switch -c codex/describe-your-change
+```
 
 Stage only reviewed source, configuration, tests, resources, and documentation.
 
@@ -955,12 +971,10 @@ Commit the reviewed changes:
 git commit -m "Improve PNR EXPERT reliability, security and maintainability"
 ```
 
-Push to the intended remote branch.
-
-For an existing `main` branch on `origin`:
+Push the topic branch and open a pull request into `main`.
 
 ```cmd
-git push origin main
+git push -u origin codex/describe-your-change
 ```
 
 Do not use force push as a routine recovery procedure.
@@ -981,8 +995,8 @@ The accepted development baseline includes:
 - Consolidated repository and test inventory review.
 - Gradle 9.9.2 security upgrade.
 - Official Wrapper checksum verification.
-- 155 JVM and 109 Android regression methods.
-- Local verification of the 264-method application suite.
+- Local verification of the earlier 264-method application suite.
+- 170 passing JVM tests and targeted Android emulator checks for current storage and Details behavior. Run the complete instrumentation suite before release.
 
 Remaining release-readiness work includes:
 
