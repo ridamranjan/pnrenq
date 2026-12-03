@@ -1,6 +1,11 @@
 package com.first.pnrenq.data.remote
 
+import com.first.pnrenq.data.local.PnrWithPassengers
+import com.first.pnrenq.data.local.toDomain
+import com.first.pnrenq.data.local.toPassengerEntities
+import com.first.pnrenq.data.local.toSavedEntity
 import com.first.pnrenq.domain.model.PassengerStatus
+import com.google.gson.JsonParser
 import com.first.pnrenq.domain.model.PnrDetails
 import java.time.Instant
 import java.time.LocalDate
@@ -105,6 +110,23 @@ class PnrResponseParserTest {
             ),
             result.details
         )
+    }
+
+    @Test
+    fun railKitDataSurvivesTheSavedSnapshotRoundTrip() {
+        val rawData = """
+            {"pnr":"$pnr","passengers":[{"serialNumber":"Passenger 1","booking":{"berthCode":null}}],
+             "journey":{"boardingPoint":{"code":"ABC","name":"Example Junction"}}}
+        """.trimIndent()
+        val result = parse(response(extra = ""","provider":"railkit","railKitData":$rawData"""))
+        val restored = PnrWithPassengers(
+            pnr = result.toSavedEntity(),
+            passengers = result.toPassengerEntities()
+        ).toDomain()
+
+        assertEquals(JsonParser.parseString(rawData), JsonParser.parseString(restored.details.railKitDataJson))
+        val mismatched = parse(response(extra = ""","provider":"railkit","railKitData":{"pnr":"0000000000"}"""))
+        assertNull(mismatched.details.railKitDataJson)
     }
 
     @Test

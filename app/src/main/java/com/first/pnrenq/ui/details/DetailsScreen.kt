@@ -242,6 +242,8 @@ fun DetailsScreen(
                     JourneyInformationCard(pnr)
                     ReservationInformationCard(pnr = pnr)
                     TicketInformationCard(pnr)
+
+                    pnr.details.railKitDataJson?.let { RailKitInformationCard(it) }
                     LastUpdateCard(pnr.lastCheckedAtMillis)
 
                     Spacer(Modifier.height(12.dp))

@@ -11,13 +11,19 @@ import com.first.pnrenq.ui.state.ScopedPnrFeedback
 import java.util.concurrent.atomic.AtomicInteger
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.first.pnrenq.data.local.LocalPnrRepository
+import com.first.pnrenq.data.local.PnrDatabase
+import com.first.pnrenq.data.remote.RemotePnrChecker
 import com.first.pnrenq.domain.model.PnrInfo
 import com.first.pnrenq.ui.details.DetailsScreen
 import com.first.pnrenq.ui.home.HomeScreen
 import com.first.pnrenq.ui.state.PnrRecordState
 import com.first.pnrenq.ui.theme.PnrenqTheme
 import java.time.LocalDate
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -42,6 +48,72 @@ class PnrScreenIntegrationTest {
         passengers = emptyList(),
         lastCheckedAtMillis = 1000L
     )
+
+    @Test
+    fun detailsShowsFullRailKitResponseAfterSaving() {
+        val livePnr = InstrumentationRegistry.getArguments().getString("railKitLivePnr")
+        val result = if (livePnr == null) {
+            pnr.copy(
+                details = pnr.details.copy(
+                    railKitDataJson = """
+                        {
+                          "pnr": "${pnr.pnrNumber}",
+                          "train": {"name": "Test Express"},
+                          "journey": {"boardingPoint": {"name": "Example Junction"}},
+                          "passengers": [
+                            {"booking": {"berthCode": null}, "current": {"details": "RAC/3"}}
+                          ],
+                          "extra": {"flags": [], "count": 0, "ready": false}
+                        }
+                    """.trimIndent()
+                )
+            )
+        } else {
+            runBlocking { RemotePnrChecker.check(livePnr) }
+        }
+        checkNotNull(result.details.railKitDataJson) { "The reservation has no RailKit response" }
+
+        val database = Room.inMemoryDatabaseBuilder(rule.activity, PnrDatabase::class.java).build()
+        val saved = try {
+            runBlocking {
+                val repository = LocalPnrRepository(database.pnrDao())
+                repository.save(result)
+                checkNotNull(repository.getByPnr(result.pnrNumber))
+            }
+        } finally {
+            database.close()
+        }
+        assertEquals(result.details.railKitDataJson, saved.details.railKitDataJson)
+
+        rule.setContent {
+            PnrenqTheme {
+                DetailsScreen(
+                    pnr = saved,
+                    isRefreshing = false,
+                    onRefresh = {},
+                    onDelete = {},
+                    onBack = {}
+                )
+            }
+        }
+
+        rule.onNodeWithText("RailKit details").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Show full details").performScrollTo().performClick()
+        rule.onNodeWithText("Hide full details").assertIsDisplayed()
+        rule.onNodeWithText("Name: ${saved.trainName}", substring = true)
+            .performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Boarding Point", substring = true)
+            .performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Item 1", substring = true)
+            .performScrollTo().assertIsDisplayed()
+        if (livePnr == null) {
+            rule.onNodeWithText("Name: Example Junction", substring = true).assertExists()
+            rule.onNodeWithText("Details: RAC/3", substring = true).assertExists()
+            rule.onNodeWithText("Berth Code: Unavailable", substring = true).assertExists()
+            rule.onNodeWithText("Count: 0", substring = true).assertExists()
+            rule.onNodeWithText("Ready: false", substring = true).assertExists()
+        }
+    }
 
     @Test
     fun homeKeepsReadableRecordAndOffersRetry() {

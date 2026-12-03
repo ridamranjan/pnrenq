@@ -133,7 +133,12 @@ internal object PnrResponseParser {
         vikalpStatus = optionalString(data, "vikalpStatus"),
         ticketType = optionalString(data, "ticketType"),
         provider = optionalString(data, "provider"),
-        providerTimestamp = optionalString(data, "providerTimestamp")
+        providerTimestamp = optionalString(data, "providerTimestamp"),
+        railKitDataJson = data.get("railKitData")?.takeIf {
+            it.isJsonObject &&
+                optionalString(data, "provider") == "railkit" &&
+                optionalString(it.asJsonObject, "pnr") == optionalString(data, "pnr")
+        }?.toString()
     )
 
     private fun parseCheckedAt(root: JsonObject, nowMillis: Long): Long {

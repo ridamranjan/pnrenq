@@ -37,7 +37,8 @@ data class PnrDetails(
     @field:SerializedName("vikalpStatus") val vikalpStatus: String? = null,
     @field:SerializedName("ticketType") val ticketType: String? = null,
     @field:SerializedName("provider") val provider: String? = null,
-    @field:SerializedName("providerTimestamp") val providerTimestamp: String? = null
+    @field:SerializedName("providerTimestamp") val providerTimestamp: String? = null,
+    @field:SerializedName("railKitDataJson") val railKitDataJson: String? = null
 )
 
 data class PnrInfo(
