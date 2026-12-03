@@ -243,8 +243,10 @@ fun DetailsScreen(
                     ReservationInformationCard(pnr = pnr)
                     TicketInformationCard(pnr)
 
-                    pnr.details.railKitDataJson?.let { RailKitInformationCard(it) }
-                    LastUpdateCard(pnr.lastCheckedAtMillis)
+                    LastUpdateCard(
+                        lastCheckedAtMillis = pnr.lastCheckedAtMillis,
+                        checkedByRailKit = pnr.details.provider.equals("railkit", ignoreCase = true)
+                    )
 
                     Spacer(Modifier.height(12.dp))
                 }
@@ -1139,7 +1141,7 @@ private fun PrimaryFare(
 }
 
 @Composable
-private fun LastUpdateCard(lastCheckedAtMillis: Long) {
+private fun LastUpdateCard(lastCheckedAtMillis: Long, checkedByRailKit: Boolean) {
     val scheme = MaterialTheme.colorScheme
     val timeFormat = LocalPnrTimeFormat.current
 
@@ -1194,7 +1196,11 @@ private fun LastUpdateCard(lastCheckedAtMillis: Long) {
                 )
 
                 Text(
-                    text = "Last successful PNR check",
+                    text = if (checkedByRailKit) {
+                        "Last successful PNR check by RailKIT"
+                    } else {
+                        "Last successful PNR check"
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = scheme.onTertiaryContainer
                 )
