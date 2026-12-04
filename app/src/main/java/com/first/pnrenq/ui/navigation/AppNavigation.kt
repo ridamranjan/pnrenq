@@ -9,6 +9,7 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
@@ -65,9 +66,6 @@ fun AppNavigation(
     val pnrViewModel: PnrViewModel = viewModel()
 
     val lifecycleOwner = LocalLifecycleOwner.current
-
-    val state by pnrViewModel.state
-        .collectAsStateWithLifecycle()
 
     /* =====================================================
        EXTERNAL LINKS
@@ -208,9 +206,6 @@ fun AppNavigation(
     val storageController =
         checkNotNull(pnrViewModel.storage)
 
-    val storage by storageController.state
-        .collectAsStateWithLifecycle()
-
     fun isCurrent(
         entry: NavBackStackEntry
     ): Boolean =
@@ -259,30 +254,6 @@ fun AppNavigation(
         }
     }
 
-    /**
-     * Read current collected state from destination content.
-     *
-     * Do not capture a precomputed set in the remembered
-     * navigation graph.
-     */
-    fun combinedBusy(): Set<String> {
-        val blockedPnrs =
-            if (
-                state.isLoading ||
-                state.databaseReadFailed()
-            ) {
-                state.pnrs.mapTo(mutableSetOf()) {
-                    it.pnrNumber
-                }
-            } else {
-                emptySet()
-            }
-
-        return state.busyPnrs() +
-                storage.busyPnrs +
-                blockedPnrs
-    }
-
     /* =====================================================
        FOREGROUND BIN CLEANUP
     ===================================================== */
@@ -320,6 +291,17 @@ fun AppNavigation(
         ================================================= */
 
         composable(Routes.HOME) { entry ->
+            val state by pnrViewModel.state.collectAsStateWithLifecycle()
+            val storage by storageController.state.collectAsStateWithLifecycle()
+            val actionsBlocked = state.isLoading || state.databaseReadFailed()
+            val blockedPnrs = remember(actionsBlocked, state.pnrs) {
+                if (actionsBlocked) state.pnrs.mapTo(mutableSetOf()) { it.pnrNumber } else emptySet()
+            }
+            val busyPnrs = remember(
+                state.checkingPnr, state.refreshingPnrs, state.deletingPnrs, storage.busyPnrs, blockedPnrs
+            ) {
+                state.busyPnrs() + storage.busyPnrs + blockedPnrs
+            }
 
             AppScreenBackground(
                 screen = PnrScreenType.HOME
@@ -348,7 +330,7 @@ fun AppNavigation(
                     deletingPnrs =
                         state.deletingPnrs + storage.busyPnrs,
 
-                    busyPnrs = combinedBusy(),
+                    busyPnrs = busyPnrs,
 
                     feedback =
                         state.homeFeedback()
@@ -410,6 +392,7 @@ fun AppNavigation(
         ================================================= */
 
         composable(Routes.ADD) { entry ->
+            val state by pnrViewModel.state.collectAsStateWithLifecycle()
 
             AppScreenBackground(
                 screen = PnrScreenType.ADD_PNR
@@ -482,6 +465,8 @@ fun AppNavigation(
                 }
             )
         ) { entry ->
+            val state by pnrViewModel.state.collectAsStateWithLifecycle()
+            val storage by storageController.state.collectAsStateWithLifecycle()
 
             AppScreenBackground(
                 screen = PnrScreenType.DETAILS
@@ -490,19 +475,21 @@ fun AppNavigation(
                     ?.getString(Routes.DETAILS_ARG)
                     .orEmpty()
 
-                val currentPnr = state.pnrs.firstOrNull {
-                    it.pnrNumber == pnrNumber
+                val currentPnr = remember(state.pnrs, pnrNumber) {
+                    state.pnrs.firstOrNull { it.pnrNumber == pnrNumber }
                 }
+                val databaseReadFailed = state.databaseReadFailed()
+                val hasReadableRecord = currentPnr != null
 
                 DetailsScreen(
                     pnr = currentPnr,
                     isLoading = state.isLoading,
 
                     recordState =
-                        state.recordState(pnrNumber),
+                        state.recordState(pnrNumber, hasReadableRecord),
 
                     loadError = state.loadError.takeIf {
-                        state.databaseReadFailed()
+                        databaseReadFailed
                     },
 
                     isRefreshing =
@@ -510,8 +497,9 @@ fun AppNavigation(
                                 pnrNumber in state.deletingPnrs ||
                                 pnrNumber in storage.busyPnrs,
 
-                    isBusy =
-                        pnrNumber in combinedBusy(),
+                    isBusy = state.isBusy(pnrNumber) ||
+                        pnrNumber in storage.busyPnrs ||
+                        (hasReadableRecord && (state.isLoading || databaseReadFailed)),
 
                     feedback =
                         state.detailsFeedback(pnrNumber)

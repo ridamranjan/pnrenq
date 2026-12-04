@@ -5,11 +5,11 @@ import com.first.pnrenq.data.local.toDomain
 import com.first.pnrenq.data.local.toPassengerEntities
 import com.first.pnrenq.data.local.toSavedEntity
 import com.first.pnrenq.domain.model.PassengerStatus
-import com.google.gson.JsonParser
 import com.first.pnrenq.domain.model.PnrDetails
 import java.time.Instant
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Test
@@ -113,20 +113,21 @@ class PnrResponseParserTest {
     }
 
     @Test
-    fun railKitDataSurvivesTheSavedSnapshotRoundTrip() {
-        val rawData = """
-            {"pnr":"$pnr","passengers":[{"serialNumber":"Passenger 1","booking":{"berthCode":null}}],
-             "journey":{"boardingPoint":{"code":"ABC","name":"Example Junction"}}}
-        """.trimIndent()
-        val result = parse(response(extra = ""","provider":"railkit","railKitData":$rawData"""))
-        val restored = PnrWithPassengers(
-            pnr = result.toSavedEntity(),
-            passengers = result.toPassengerEntities()
-        ).toDomain()
+    fun railKitAttributionSurvivesSavingWithoutTheDuplicatePayload() {
+        val result = parse(response(extra = """
+            ,"provider":"railkit","railKitData":{"pnr":"$pnr","extra":"provider-only value"}
+        """))
+        val saved = result.toSavedEntity()
+        val passengers = result.toPassengerEntities()
+        val restored = PnrWithPassengers(pnr = saved, passengers = passengers).toDomain()
+        assertEquals("railkit", restored.details.provider)
+        assertFalse(checkNotNull(saved.detailsJson).contains("provider-only value"))
 
-        assertEquals(JsonParser.parseString(rawData), JsonParser.parseString(restored.details.railKitDataJson))
-        val mismatched = parse(response(extra = ""","provider":"railkit","railKitData":{"pnr":"0000000000"}"""))
-        assertNull(mismatched.details.railKitDataJson)
+        val legacySnapshot = saved.copy(
+            detailsJson = """{"details":{"provider":"railkit","railKitDataJson":"{}"}}"""
+        )
+        val restoredLegacy = PnrWithPassengers(pnr = legacySnapshot, passengers = passengers).toDomain()
+        assertEquals(restored.details, restoredLegacy.details)
     }
 
     @Test

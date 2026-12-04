@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -537,25 +538,23 @@ private fun HomePnrCard(
     val scheme = MaterialTheme.colorScheme
     val timeFormat = LocalPnrTimeFormat.current
 
-    val departure = listOfNotNull(
-        formatJourneyDate(pnr.journeyDate, compact = true),
-        formatClockTime(pnr.details.departureTime, timeFormat)
-    ).joinToString(" · ")
-
-    val arrivalDate = formatArrivalDate(
-        pnr.details.arrivalDate,
-        compact = true
-    )
-
-    val arrival = listOfNotNull(
-        arrivalDate,
-        formatClockTime(pnr.details.arrivalTime, timeFormat)
-    ).joinToString(" · ")
-
-    val trainTitle = listOfNotNull(
-        availableText(pnr.trainNumber),
-        availableText(pnr.trainName)
-    ).joinToString(" · ")
+    val configuration = LocalConfiguration.current
+    val departure = remember(pnr.journeyDate, pnr.details.departureTime, timeFormat, configuration) {
+        listOfNotNull(
+            formatJourneyDate(pnr.journeyDate, compact = true),
+            formatClockTime(pnr.details.departureTime, timeFormat)
+        ).joinToString(" · ")
+    }
+    val arrival = remember(pnr.details.arrivalDate, pnr.details.arrivalTime, timeFormat, configuration) {
+        listOfNotNull(
+            formatArrivalDate(pnr.details.arrivalDate, compact = true),
+            formatClockTime(pnr.details.arrivalTime, timeFormat)
+        ).joinToString(" · ")
+    }
+    val trainTitle = remember(pnr.trainNumber, pnr.trainName) {
+        listOfNotNull(availableText(pnr.trainNumber), availableText(pnr.trainName)).joinToString(" · ")
+    }
+    val status = remember(pnr) { homeReservationText(pnr) }
 
     Card(
         onClick = onClick,
@@ -631,8 +630,6 @@ private fun HomePnrCard(
                 }
 
                 HorizontalDivider(color = scheme.outlineVariant)
-
-                val status = homeReservationText(pnr)
 
                 if (stackedSummary) {
                     Column(

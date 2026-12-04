@@ -5,14 +5,11 @@ import com.first.pnrenq.data.local.PnrLifecycleDao
 import com.first.pnrenq.data.local.StoredPnrSummary
 import com.first.pnrenq.domain.time.BinRetention
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 internal interface PnrStorageDataSource {
 
-    fun observeArchived():
-            Flow<List<StoredPnrSummary>>
-
-    fun observeBin():
-            Flow<List<StoredPnrSummary>>
+    fun observeStored(): Flow<List<StoredPnrSummary>>
 
     fun observeOldestTrashTime():
             Flow<Long?>
@@ -65,11 +62,8 @@ internal class LocalPnrStorageDataSource(
     private val preferences: BinRetentionPreferences
 ) : PnrStorageDataSource {
 
-    override fun observeArchived() =
-        dao.observeArchived()
-
-    override fun observeBin() =
-        dao.observeBin()
+    override fun observeStored() =
+        dao.observeStored().distinctUntilChanged()
 
     override fun observeOldestTrashTime() =
         dao.observeOldestTrashTime()

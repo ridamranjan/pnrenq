@@ -113,6 +113,27 @@ class PnrDaoTest {
     }
 
     @Test
+    fun refreshKeepsUnchangedPassengerRows() = runBlocking {
+        val dao = database.pnrDao()
+        val original = sample()
+        repository.save(original)
+        val saved = checkNotNull(dao.getByPnr(original.pnrNumber))
+
+        val refreshed = original.copy(
+            lastCheckedAtMillis = original.lastCheckedAtMillis + 1,
+            passengers = original.passengers.reversed()
+        )
+        assertTrue(repository.saveActiveIfExists(refreshed))
+
+        val updated = checkNotNull(dao.getByPnr(original.pnrNumber))
+        assertEquals(refreshed.lastCheckedAtMillis, updated.pnr.lastCheckedAtMillis)
+        assertEquals(
+            saved.passengers.sortedBy { it.passengerIndex },
+            updated.passengers.sortedBy { it.passengerIndex }
+        )
+    }
+
+    @Test
     fun updatePreservesOriginalCreationTime() = runBlocking {
         val dao = database.pnrDao()
         val original = sample()

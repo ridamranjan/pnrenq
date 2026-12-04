@@ -702,23 +702,9 @@ class PnrStorageControllerTest {
         val oldestObserved =
             CompletableDeferred<Unit>()
 
-        override fun observeArchived() =
-            rows.map { map ->
-                map.values.filter {
-                    it.trashedAtMillis == null
-                }.sortedBy {
-                    it.pnrNumber
-                }
-            }.distinctUntilChanged()
-
-        override fun observeBin() =
-            rows.map { map ->
-                map.values.filter {
-                    it.trashedAtMillis != null
-                }.sortedBy {
-                    it.pnrNumber
-                }
-            }.distinctUntilChanged()
+        override fun observeStored() =
+            rows.map { map -> map.values.sortedBy { it.pnrNumber } }
+                .distinctUntilChanged()
 
         override fun observeOldestTrashTime() =
             rows.map { map ->

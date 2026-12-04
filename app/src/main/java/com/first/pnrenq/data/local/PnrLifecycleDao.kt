@@ -7,41 +7,12 @@ import androidx.room.Query
 import androidx.room.Transaction
 import com.first.pnrenq.domain.validation.isValidPnr
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
 @Dao
 abstract class PnrLifecycleDao {
 
-    /**
-     * Observe archived reservations without loading passenger data.
-     *
-     * Reservations currently in the Bin are excluded even if they
-     * were previously archived.
-     */
-    @Query("""
-        SELECT
-            s.pnrNumber,
-            s.trainNumber,
-            s.trainName,
-            s.journeyDate,
-            s.fromStation,
-            s.toStation,
-            l.archivedAtMillis,
-            l.trashedAtMillis
-        FROM pnr_lifecycle AS l
-        INNER JOIN saved_pnrs AS s
-            ON s.pnrNumber = l.pnrNumber
-        WHERE l.trashedAtMillis IS NULL
-            AND l.archivedAtMillis IS NOT NULL
-        ORDER BY
-            l.archivedAtMillis DESC,
-            s.pnrNumber
-    """)
-    abstract fun observeArchived():
-            Flow<List<StoredPnrSummary>>
-
-    /**
-     * Observe trashed reservations without loading passenger data.
-     */
+    /** Read Archive and Bin together so both lists use the same database revision. */
     @Query("""
         SELECT
             s.pnrNumber,
@@ -56,12 +27,18 @@ abstract class PnrLifecycleDao {
         INNER JOIN saved_pnrs AS s
             ON s.pnrNumber = l.pnrNumber
         WHERE l.trashedAtMillis IS NOT NULL
+            OR l.archivedAtMillis IS NOT NULL
         ORDER BY
-            l.trashedAtMillis DESC,
+            COALESCE(l.trashedAtMillis, l.archivedAtMillis) DESC,
             s.pnrNumber
     """)
-    abstract fun observeBin():
-            Flow<List<StoredPnrSummary>>
+    abstract fun observeStored(): Flow<List<StoredPnrSummary>>
+
+    fun observeArchived(): Flow<List<StoredPnrSummary>> =
+        observeStored().map { rows -> rows.filter { it.trashedAtMillis == null } }
+
+    fun observeBin(): Flow<List<StoredPnrSummary>> =
+        observeStored().map { rows -> rows.filter { it.trashedAtMillis != null } }
 
     @Query("""
         SELECT COUNT(*)

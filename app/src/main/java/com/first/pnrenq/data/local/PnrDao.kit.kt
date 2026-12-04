@@ -136,6 +136,13 @@ abstract class PnrDao {
     )
 
     @Query("""
+        SELECT * FROM passengers
+        WHERE pnrNumber = :pnr
+        ORDER BY passengerIndex
+    """)
+    protected abstract suspend fun getPassengers(pnr: String): List<PassengerEntity>
+
+    @Query("""
         DELETE FROM passengers
         WHERE pnrNumber = :pnr
     """)
@@ -320,9 +327,18 @@ abstract class PnrDao {
                     )
                 ) == 1
             )
+            // Callers supplying explicit IDs keep the original insert semantics.
+            if (passengers.none { it.passengerId != 0L }) {
+                val existing = getPassengers(pnr.pnrNumber)
+                if (existing.map { it.copy(passengerId = 0) } == passengers.sortedBy { it.passengerIndex }) {
+                    return
+                }
+            }
+            deletePassengers(pnr.pnrNumber)
         }
 
-        deletePassengers(pnr.pnrNumber)
-        insertPassengers(passengers)
+        if (passengers.isNotEmpty()) {
+            insertPassengers(passengers)
+        }
     }
 }

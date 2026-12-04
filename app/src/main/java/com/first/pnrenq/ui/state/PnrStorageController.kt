@@ -136,26 +136,9 @@ class PnrStorageController internal constructor(
 
         loadJob = scope.launch {
             try {
-                combine(
-                    source.observeArchived(),
-                    source.observeBin()
-                ) { archive, bin ->
-
-                    // Independent Room queries can briefly
-                    // report different revisions.
-                    val hidden = bin.mapTo(HashSet()) {
-                        it.pnrNumber
-                    }
-
-                    archive.filterNot {
-                        it.pnrNumber in hidden
-                    } to bin
-
-                }.collect { (archive, bin) ->
-
-                    currentCoroutineContext()
-                        .ensureActive()
-
+                source.observeStored().collect { rows ->
+                    currentCoroutineContext().ensureActive()
+                    val (bin, archive) = rows.partition { it.trashedAtMillis != null }
                     updateState {
                         it.copy(
                             archived = archive,
