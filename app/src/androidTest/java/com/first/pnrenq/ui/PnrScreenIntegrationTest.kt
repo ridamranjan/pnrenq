@@ -47,7 +47,10 @@ class PnrScreenIntegrationTest {
     fun detailsOnlyShowsRailKitAttributionInLastUpdateCard() {
         val displayedPnr = mutableStateOf(
             pnr.copy(
-                details = pnr.details.copy(provider = "railkit")
+                details = pnr.details.copy(
+                    provider = "railkit",
+                    railKitDataJson = """{"pnr":"${pnr.pnrNumber}"}"""
+                )
             )
         )
 

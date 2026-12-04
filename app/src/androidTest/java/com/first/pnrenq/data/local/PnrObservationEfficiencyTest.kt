@@ -289,9 +289,6 @@ class PnrObservationEfficiencyTest {
         ): Unit =
             error("Unexpected write")
 
-        protected override suspend fun getPassengers(pnr: String): List<PassengerEntity> =
-            error("Unexpected read")
-
         protected override suspend fun deletePassengers(
             pnr: String
         ): Unit =

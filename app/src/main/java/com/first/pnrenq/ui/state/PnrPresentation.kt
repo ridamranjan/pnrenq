@@ -29,11 +29,8 @@ internal fun PnrUiState.busyPnrs(): Set<String> =
 internal fun PnrUiState.databaseReadFailed(): Boolean =
     loadError != null && unreadablePnrs.isEmpty()
 
-internal fun PnrUiState.recordState(
-    pnr: String,
-    hasReadableRecord: Boolean = pnrs.any { it.pnrNumber == pnr }
-): PnrRecordState = when {
-    hasReadableRecord -> PnrRecordState.READABLE
+internal fun PnrUiState.recordState(pnr: String): PnrRecordState = when {
+    pnrs.any { it.pnrNumber == pnr } -> PnrRecordState.READABLE
     isLoading -> PnrRecordState.LOADING
     pnr in unreadablePnrs -> PnrRecordState.UNREADABLE
     databaseReadFailed() -> PnrRecordState.UNAVAILABLE
